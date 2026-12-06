@@ -842,7 +842,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 ### 7.5 版本与更新通道
 
 - ADM-Go 使用独立版本号（建议从 `0.1.0` 或与 ADM 对齐的 `0.8.7-go.1`，见 D6）；
-- 独立更新清单 `adm-go-update.json`（D4），避免把 Tauri 版安装包当成 ADM-Go 升级包；
+- 独立更新清单 `update-adm-go.json`（D4），避免把 Tauri 版安装包当成 ADM-Go 升级包；
 - 未配置独立清单前，`check_update` 应返回“当前通道未启用”，不得回退到 ADM 的 `update.json`。
 
 ---
@@ -969,7 +969,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 | R5 | macOS 文件剪贴板需 cgo/ObjC | 中/中 | 最小 cgo 文件；M0 先验证；失败则改用纯 syscall/AppleScript 兜底 |
 | R6 | sidecar 在安装包中的路径不一致 | 中/高 | 运行时多候选解析；三平台安装包冒烟；CI 检查产物 |
 | R7 | Linux 托盘不可用导致无法退出 | 中/高 | 托盘失败降级为“关闭即退出”；启动日志记录 |
-| R8 | 更新通道指向错误产品 | 中/高 | 独立 `adm-go-update.json`；未配置时禁用升级 |
+| R8 | 更新通道指向错误产品 | 中/高 | 独立 `update-adm-go.json`；未配置时禁用升级 |
 | R9 | 与 ADM 同时运行导致端口/数据竞争 | 低/中 | 独立单实例 ID；文档提示不要同时运行；数据锁沿用 |
 | R10 | 微信 Go SDK 与 Rust crate 行为差异 | 中/中 | 固定 SDK 版本；针对 -14/24h/context_token/重连写适配测试 |
 | R11 | 大事件/事件顺序导致 run_complete 丢失 | 低/高 | 保留前端 15s 兜底；20 万字符截断；Wails v3 有界存储 |
@@ -1280,11 +1280,11 @@ ADM_GO_DEBUG=1 ./bin/ADM-Go.exe
 
 ---
 
-## 审核问题（请逐项确认）
+## 审核问题（确认结果）
 
-1. D3 数据目录：是否接受与现有 ADM 共享同一数据根？
-2. D4 更新通道：是否有独立的 `adm-go-update.json` 与安装包发布地址？
-3. D6 版本号：ADM-Go 从 `0.1.0` 起，还是与 ADM 对齐？
-4. D8 设置页“Tauri 版本”是否改为“Wails 版本”？
-5. 是否同意“前端镜像 + shim”而非重写页面？
-6. 是否同意 M0 先做技术验证，再进入 M1？
+1. **D3 数据目录：已确认，可以共享**。Windows 默认 exe 目录（与 Tauri 规则一致），macOS/Linux 使用 ADM 同款用户数据目录；可用 `ADM_GO_DATA_DIR` 指向 ADM 数据根共享，或指向独立目录隔离。
+2. **D4 更新通道：已确认**。清单为 `https://adm.tuduoduo.top/update-adm-go.json`，可用 `ADM_GO_UPDATE_URL` 覆盖。
+3. **D6 版本号：按 `0.1.0` 独立版本线执行**，待最终确认是否与 ADM 对齐。
+4. **D8 文案：已确认改为 Wails 版本**。运行时由兼容层替换设置页“Tauri 版本”文案，命令名仍保留 `get_tauri_version`。
+5. **前端策略：已确认**。使用“镜像 `../src` + `tauri-compat.js` shim”，不重写页面。
+6. **M0：已确认并完成**。Wails 构建、5 个视图、模型启停与 Agent SSE 均已实测通过。

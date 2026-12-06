@@ -20,3 +20,28 @@ window.__TAURI__ = api;
 window.__TAURI_INTERNALS__ = api;
 window.__adm_invoke = invoke;
 window.__adm_listen = listen;
+
+// D8：设置页继续复用上游页面结构，但运行时文案显示 Wails 版本。
+function patchWailsRuntimeLabel() {
+  const value = document.getElementById("v-tauri");
+  if (!value) return;
+  const label = value.previousElementSibling;
+  if (!label) return;
+  const text = label.textContent || "";
+  if (text.includes("Tauri")) {
+    label.textContent = text.replace("Tauri", "Wails");
+  }
+}
+
+function observeWailsRuntimeLabel() {
+  patchWailsRuntimeLabel();
+  const root = document.getElementById("view-root");
+  if (!root) return;
+  new MutationObserver(patchWailsRuntimeLabel).observe(root, { childList: true, subtree: true });
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", observeWailsRuntimeLabel);
+} else {
+  observeWailsRuntimeLabel();
+}
