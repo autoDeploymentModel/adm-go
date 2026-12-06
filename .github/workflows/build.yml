@@ -227,7 +227,7 @@ jobs:
         shell: bash
         run: |
           wails3 task build
-          wails3 task windows:package
+          wails3 task windows:package INSTALL_SCOPE=user
 
       - name: Build macOS DMG
         if: matrix.platform == 'darwin'

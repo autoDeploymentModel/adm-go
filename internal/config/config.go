@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	AppIdentifier   = "com.adm.admapp"
-	AppName         = "ADM"
+	AppIdentifier   = "com.adm.admgo"
+	AppName         = "ADM-GO"
 	ProductName     = "ADM-Go"
 	SingleInstance  = "com.adm.admgo"
 	DefaultPort     = 5678
@@ -128,14 +128,14 @@ func canWriteInstallDir(exe string) bool {
 	return installDirWritable
 }
 
-// admUserDataDir 返回 Tauri 版 ADM 的用户数据目录（%LOCALAPPDATA%\ADM）。
-// 与桌面版共享 config.json / models / llamacpp，也是安装目录不可写时的落点。
+// admUserDataDir 返回 Windows 本地应用数据目录下的 ADM-Go 数据根（%LOCALAPPDATA%\ADM-Go）。
+// 安装目录不可写时（机器级安装 / MSIX）运行时数据落到这里。
 func admUserDataDir() (string, error) {
 	base, err := localAppDataDir()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(base, AppName)
+	dir := filepath.Join(base, ProductName)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -143,7 +143,7 @@ func admUserDataDir() (string, error) {
 }
 
 // windowsRootDir 选择 Windows 运行时数据根目录：exe 目录可写时沿用便携/开发布局，
-// 不可写时回退 ADM 用户数据目录（与 Tauri 版共享配置与模型）。
+// 不可写时回退 ADM-Go 用户数据目录。
 func windowsRootDir() (string, error) {
 	exe, err := exeDir()
 	if err != nil {
@@ -206,7 +206,7 @@ func BaseDir() (string, error) {
 		return "", err
 	}
 	// 只读安装目录（Program Files 机器级安装 / MSIX）：模型与 llama.cpp 必须放到可写的
-	// 用户目录，否则下载或解压会因 Access is denied 失败
+	// 用户目录（%LOCALAPPDATA%\ADM-Go），否则下载或解压会因 Access is denied 失败
 	if !canWriteInstallDir(exe) {
 		return admUserDataDir()
 	}

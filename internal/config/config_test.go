@@ -86,7 +86,7 @@ func TestAdmUserDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admUserDataDir: %v", err)
 	}
-	want := filepath.Join(base, AppName)
+	want := filepath.Join(base, ProductName)
 	if got != want {
 		t.Fatalf("admUserDataDir()=%q want %q", got, want)
 	}
@@ -109,7 +109,7 @@ func TestPickWindowsRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pickWindowsRoot(read-only): %v", err)
 	}
-	if want := filepath.Join(base, AppName); got != want {
+	if want := filepath.Join(base, ProductName); got != want {
 		t.Fatalf("pickWindowsRoot(read-only)=%q want %q", got, want)
 	}
 }

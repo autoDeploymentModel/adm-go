@@ -138,13 +138,13 @@ Agent 视图内部模块（全部需要行为对齐）：
 
 | 内容 | Windows | macOS / Linux |
 | --- | --- | --- |
-| 数据根目录 | 可执行文件目录（`get_data_dir` 回退 exe 目录）；exe 目录不可写时回退 `%LOCALAPPDATA%\ADM`（机器级安装 / MSIX） | `~/Library/Application Support/com.adm.admapp`（macOS） / `~/.local/share/com.adm.admapp`（Linux） |
+| 数据根目录 | 可执行文件目录（`get_data_dir` 回退 exe 目录）；exe 目录不可写时回退 `%LOCALAPPDATA%\ADM-Go`（机器级安装 / MSIX） | `~/Library/Application Support/com.adm.admgo`（macOS） / `~/.local/share/com.adm.admgo`（Linux） |
 | `config.json` | `<数据根>/config.json` | 同左 |
 | 模型 | `<数据根>/models` | 同左 |
 | llama.cpp | `<base_dir>/llamacpp` | 同左 |
 | 更新包 | `<数据根>/updates`（失败回退 `<base_dir>/updates`） | 同左 |
 | 模型清单缓存 | `<数据根>/model_list_cache.json` | 同左 |
-| 桌面日志 | `%LOCALAPPDATA%\ADM\logs\adm-desktop.jsonl` | `.../com.adm.admapp/logs/adm-desktop.jsonl` |
+| 桌面日志 | `%LOCALAPPDATA%\ADM\logs\adm-desktop.jsonl` | `.../com.adm.admgo/logs/adm-desktop.jsonl` |
 | 服务端日志 | `%LOCALAPPDATA%\admAgent\log\admAgent.jsonl` | `~/.cache/admAgent/admAgent.jsonl` |
 | admAgent 二进制 | 主程序同目录 `admAgent.exe` | `ADM.app/Contents/MacOS/admAgent` / `/usr/bin/admAgent` / AppImage `usr/bin` |
 | admAgent 配置 | `%LOCALAPPDATA%\admAgent\admAgent.json` | `~/.config/admAgent/admAgent.json` |
@@ -155,7 +155,7 @@ Agent 视图内部模块（全部需要行为对齐）：
 
 `get_base_dir` 的 Windows 回退顺序：资源目录（存在 `llamacpp/`）→ 当前目录向上查找 `llamacpp/` → exe 目录。macOS/Linux 固定用户数据目录。Go 侧必须逐条复刻。
 
-> 安装目录不可写时（机器级安装进 Program Files、MSIX 只读包）不能沿用 exe 目录：`config.json`、模型与 `llamacpp` 都会因 Access is denied 创建失败。此时 `get_data_dir` / `get_base_dir` 回退 `%LOCALAPPDATA%\ADM`（与 Tauri 版共享配置、模型与 llama.cpp）。Windows NSIS 默认按用户安装到 `$LOCALAPPDATA\ADM`，与 Tauri 版同一安装目录且无需 UAC，安装目录即数据目录；需要机器级安装时显式传 `INSTALL_SCOPE=machine`（装到 Program Files，数据走上述回退）。
+> 安装目录不可写时（机器级安装进 Program Files、MSIX 只读包）不能沿用 exe 目录：`config.json`、模型与 `llamacpp` 都会因 Access is denied 创建失败。此时 `get_data_dir` / `get_base_dir` 回退 `%LOCALAPPDATA%\ADM-Go`。Windows NSIS 默认按用户安装到 `$LOCALAPPDATA\ADM-Go`（免 UAC，安装目录即数据目录）；需要机器级安装时显式传 `INSTALL_SCOPE=machine`。macOS / Linux 的数据根同步改为 ADM-Go 专属标识 `com.adm.admgo`，与 Tauri 版 ADM 的目录互不影响。
 
 ### 2.6 外部地址
 

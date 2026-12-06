@@ -125,14 +125,16 @@ tasks:
       - wails3 generate webview2bootstrapper -dir "{{.ROOT_DIR}}/build/windows/nsis"
       - |
         {{if eq OS "windows"}}
-        makensis {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\{{.APP_NAME}}.exe" -DARG_WAILS_ADMAGENT_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\admAgent.exe" project.nsi
+        "{{.MAKENSIS}}" {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\{{.APP_NAME}}.exe" -DARG_WAILS_ADMAGENT_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\admAgent.exe" project.nsi
         {{else}}
-        makensis {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" -DARG_WAILS_ADMAGENT_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/admAgent.exe" project.nsi
+        "{{.MAKENSIS}}" {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" -DARG_WAILS_ADMAGENT_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/admAgent.exe" project.nsi
         {{end}}
     vars:
       ARCH: '{{.ARCH | default ARCH}}'
       ARG_FLAG: '{{if eq .ARCH "amd64"}}AMD64{{else}}ARM64{{end}}'
       INSTALL_SCOPE: '{{.INSTALL_SCOPE | default "user"}}'
+      MAKENSIS:
+        sh: 'command -v makensis 2>/dev/null || { [ -f "C:/Program Files (x86)/NSIS/makensis.exe" ] && echo "C:/Program Files (x86)/NSIS/makensis.exe"; } || echo makensis'
 
   create:msix:package:
     summary: Creates an MSIX package
