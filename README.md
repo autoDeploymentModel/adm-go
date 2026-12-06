@@ -1,0 +1,45 @@
+# ADM-Go
+
+ADM 桌面端的 Wails v3 实现。目标是与现有 Tauri 版 ADM **页面、交互、配置与数据契约 1:1 对齐**，并继续复用同一套 `admAgent` 服务端与本地模型运行时。
+
+## 当前状态
+
+已进入实现阶段（M0–M2 基础链路可运行）：
+
+- Wails v3.1.0 桌面壳 + 原生前端镜像 + Tauri 兼容 shim；
+- 设置、模型列表、云端模型、技能商店、Agent 视图（sidecar / SSE / workspace）可用；
+- 本地 `llama-server` 启动/停止、`admAgent` sidecar、项目记忆、附件、日志、llama.cpp 安装已接入；
+- Docker 模型、微信 iLink、应用自升级、模型崩溃自动重启仍为占位/待移植。
+
+完整方案、契约与验收清单见：
+
+- [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md)
+
+## 开发
+
+```bash
+# 准备 admAgent sidecar（优先 ../src-tauri/binaries，其次 ../adm-binaries）
+node scripts/prepare-agent-binary.mjs
+
+# 同步 ../src、生成 bindings、构建
+wails3 build
+
+# 运行
+./bin/ADM-Go.exe
+```
+
+常用环境变量：
+
+- `ADM_GO_DATA_DIR`：数据根目录（Windows 默认 exe 目录；可指向 ADM 数据目录共享配置）
+- `ADM_GO_MODELS_DIR` / `ADM_GO_LLAMACPP_DIR`：复用已有模型 / llama.cpp
+- `ADM_GO_DEBUG=1`：打开 WebView2 调试端口 9222 与 debug 日志
+
+## 版本号
+
+只修改根目录 [`version.go`](version.go) 的 `Version`。`wails3 build` 会自动把版本同步到 `build/config.yml`、macOS `Info.plist`、Windows `info.json` 和 Linux `nfpm.yaml`；CI 仍可通过 `node scripts/ci-set-version.mjs 0.2.0` 一次性更新。
+
+## 上游
+
+- 参考实现（只读）：`../src`、`../src-tauri`、`../admAgent`
+- 架构/契约文档：`../doc/`
+- `frontend/dist/` 为生成目录，禁止手改；ADM-Go 专属前端文件放在 `web/`。

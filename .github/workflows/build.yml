@@ -1,0 +1,266 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, e.g. v0.1.0 (empty = build/config.yml version)'
+        required: false
+        type: string
+
+concurrency:
+  group: adm-go-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  WAILS_VERSION: v3.1.0
+  GO_VERSION: '1.26.x'
+  NODE_VERSION: '22'
+
+jobs:
+  # 三个平台并发创建同一 tag 的 release 会撞 already_exists(422)，
+  # 先集中创建/复用草稿，build 只按 release_id 上传资产。
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            VERSION=$(node -e "const fs=require('fs');const s=fs.readFileSync('build/config.yml','utf8');const m=s.match(/version:\\s*\"([^\"]+)\"/);process.stdout.write(m?m[1]:'0.0.0')")
+            TAG="v$VERSION"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) TAG="v$TAG" ;;
+          esac
+          VERSION="${TAG#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            echo "::error::无法从 tag '$TAG' 解析版本号"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          PREV_TAG=$(git tag --list 'v*' --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)
+          echo "previous_tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Create or reuse draft release
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PREV_TAG: ${{ steps.version.outputs.previous_tag }}
+        run: |
+          REPO="${{ github.repository }}"
+          # 草稿 Release 用 /releases/tags/$TAG 查询会返回 404，必须走列表接口。
+          RELEASE_ID=$(gh api "repos/$REPO/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .id" 2>/dev/null | head -n 1 || true)
+          if ! [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
+            RELEASE_ID=""
+          fi
+          # 更新内容 = 上一个版本 tag 到当前版本之间的全部提交。
+          CURRENT_REF="$TAG"
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            CURRENT_REF="HEAD"
+          fi
+          if [ -n "$PREV_TAG" ]; then
+            RANGE="$PREV_TAG..$CURRENT_REF"
+            HEADER="从 \`$PREV_TAG\` 到 \`$TAG\` 的更新："
+            COMPARE="https://github.com/$REPO/compare/$PREV_TAG...$TAG"
+          else
+            RANGE="$CURRENT_REF"
+            HEADER="首个版本更新："
+            COMPARE=""
+          fi
+          CHANGES=$(git log --no-merges --pretty=format:'- %s (`%h`)' "$RANGE" 2>/dev/null || true)
+          if [ -z "$CHANGES" ]; then
+            CHANGES="- 无提交记录"
+          fi
+          RELEASE_BODY=$(printf '## 更新内容\n\n%s\n\n%s\n' "$HEADER" "$CHANGES")
+          if [ -n "$COMPARE" ]; then
+            RELEASE_BODY=$(printf '%s\n\n[查看完整对比](%s)\n' "$RELEASE_BODY" "$COMPARE")
+          fi
+
+          if [ -z "$RELEASE_ID" ]; then
+            BODY=$(jq -n --arg tag "$TAG" --arg name "ADM-Go $TAG" --arg sha "$GITHUB_SHA" --arg body "$RELEASE_BODY" \
+              '{tag_name: $tag, name: $name, draft: true, prerelease: false, target_commitish: $sha, body: $body}')
+            RELEASE_ID=$(printf '%s' "$BODY" \
+              | gh api -X POST "repos/$REPO/releases" --input - --jq '.id' 2>/dev/null || true)
+            if ! [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
+              RELEASE_ID=""
+            fi
+          else
+            PATCH_BODY=$(jq -n --arg body "$RELEASE_BODY" '{body: $body}')
+            printf '%s' "$PATCH_BODY" \
+              | gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" --input - >/dev/null
+          fi
+          if [ -z "$RELEASE_ID" ]; then
+            echo "::error::无法创建或找到 $TAG 对应的 Release"
+            exit 1
+          fi
+          echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          # macOS 产物按 arm64 构建；prepare-agent-binary.mjs 选的是 Darwin_arm64 包。
+          - os: macos-15
+            platform: darwin
+          # Wails v3.1 默认 GTK4 + WebKitGTK 6.0，Ubuntu 22.04 没有 webkitgtk-6.0-dev。
+          - os: ubuntu-24.04
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    env:
+      ADM_GO_UPSTREAM_SRC: ${{ github.workspace }}/upstream-adm/src
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Checkout adm-go
+        uses: actions/checkout@v5
+
+      - name: Checkout upstream ADM frontend
+        uses: actions/checkout@v5
+        with:
+          repository: autoDeploymentModel/adm
+          path: upstream-adm
+
+      - name: Checkout admAgent binaries
+        uses: actions/checkout@v5
+        with:
+          repository: autoDeploymentModel/adm-binaries
+          path: adm-binaries
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install Wails CLI
+        shell: bash
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Set application version
+        shell: bash
+        run: node scripts/ci-set-version.mjs "$VERSION"
+
+      - name: Prepare admAgent sidecar
+        shell: bash
+        run: node scripts/prepare-agent-binary.mjs
+
+      - name: Install NSIS (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config \
+            libgtk-4-dev libwebkitgtk-6.0-dev \
+            libayatana-appindicator3-dev librsvg2-dev \
+            patchelf file desktop-file-utils
+
+      - name: Run Go tests
+        shell: bash
+        run: go test ./... -count=1
+
+      - name: Build Windows installer
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          wails3 task build
+          wails3 task windows:package
+
+      - name: Build macOS DMG
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          wails3 task build
+          wails3 task darwin:package:dmg
+
+      - name: Build Linux packages
+        if: matrix.platform == 'linux'
+        shell: bash
+        env:
+          GOARCH: amd64
+          GIT_COMMITTER_NAME: ADM
+          GIT_COMMITTER_EMAIL: noreply@adm.local
+        run: |
+          wails3 task build
+          wails3 task linux:generate:dotdesktop
+          wails3 task linux:generate:deb
+          wails3 task linux:create:appimage
+
+      - name: Upload release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          case "${{ matrix.platform }}" in
+            windows) files=(bin/*-installer.exe) ;;
+            darwin) files=(bin/*.dmg) ;;
+            linux) files=(bin/*.deb bin/*.AppImage) ;;
+          esac
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::没有找到 ${{ matrix.platform }} 发布产物"
+            ls -la bin || true
+            exit 1
+          fi
+          printf 'uploading: %s\n' "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber
+
+  publish:
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.release.outputs.release_id }}
+        run: |
+          printf '{"draft": false}' \
+            | gh api -X PATCH "repos/${{ github.repository }}/releases/$RELEASE_ID" \
+              --input - --jq '"published: " + .html_url'
