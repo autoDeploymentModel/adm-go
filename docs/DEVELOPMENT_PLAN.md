@@ -836,7 +836,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
   - `libgtk-3-0 | libgtk-3-0t64` 或 GTK4 包
   - `libayatana-appindicator3-1`（托盘）
   - `libvulkan1` 建议 Recommends（llama.cpp GPU）
-- CI：GitHub Actions 三平台矩阵；构建前 checkout `adm-binaries` 私有仓库；先创建 draft Release，矩阵只上传资产，全部成功后 PATCH 发布；任一平台失败保持 draft；
+- CI：GitHub Actions 三平台矩阵；构建前 checkout `adm-binaries` 私有仓库；先创建 draft Release，矩阵只上传资产，全部成功后 PATCH 发布；任一平台失败保持 draft；Linux 的 `libgtk-4-dev` / `libwebkitgtk-6.0-dev` 必须在 `go install wails3` 之前装好（wails3 CLI 也 import `internal/operatingsystem`，cgo 走 `pkg-config gtk4 webkitgtk-6.0`），并把 `PKG_CONFIG_PATH` 写入 `$GITHUB_ENV` 供后续 Go 编译步骤继承；
 - 发布前手动跑 `admAgent/scripts/eval.*`（agent 行为回归，不接入构建链路）。
 
 ### 7.5 版本与更新通道
