@@ -195,8 +195,9 @@ jobs:
           choco install nsis --no-progress -y
           "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Install Linux dependencies
+      - name: Install Linux dependencies and run Go tests
         if: runner.os == 'Linux'
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y software-properties-common
@@ -207,13 +208,15 @@ jobs:
             libgtk-4-dev libwebkitgtk-6.0-dev \
             libayatana-appindicator3-dev librsvg2-dev \
             patchelf file desktop-file-utils
-          echo "PKG_CONFIG_PATH=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> "$GITHUB_ENV"
+          export PKG_CONFIG_PATH="/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           pkg-config --exists gtk4
           pkg-config --exists webkitgtk-6.0
           pkg-config --modversion gtk4
           pkg-config --modversion webkitgtk-6.0
+          go test ./... -count=1
 
       - name: Run Go tests
+        if: runner.os != 'Linux'
         shell: bash
         run: go test ./... -count=1
 
@@ -248,6 +251,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.release.outputs.release_id }}
+          REPO: ${{ github.repository }}
           TAG: ${{ needs.release.outputs.tag }}
         run: |
           shopt -s nullglob
@@ -261,8 +266,29 @@ jobs:
             ls -la bin || true
             exit 1
           fi
-          printf 'uploading: %s\n' "${files[@]}"
-          gh release upload "$TAG" "${files[@]}" --clobber
+
+          # gh release upload 按 tag 查 Release，草稿 Release 的 tag 接口会 404；
+          # 这里直接用 release_id 走 upload_url，才能可靠上传草稿资产。
+          UPLOAD_URL=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq '.upload_url' | sed 's/{?name,label}//')
+          if [ -z "$UPLOAD_URL" ]; then
+            echo "::error::无法获取 $TAG 的资产上传地址"
+            exit 1
+          fi
+
+          for file in "${files[@]}"; do
+            name=$(basename "$file")
+            # 重跑时先删同名资产，避免 422
+            existing_id=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
+              --jq ".[] | select(.name == \"$name\") | .id" 2>/dev/null | head -n 1 || true)
+            if [[ "$existing_id" =~ ^[0-9]+$ ]]; then
+              gh api -X DELETE "repos/$REPO/releases/assets/$existing_id" >/dev/null
+            fi
+            echo "uploading: $name"
+            gh api --method POST \
+              -H "Content-Type: application/octet-stream" \
+              --input "$file" \
+              "$UPLOAD_URL?name=$name" >/dev/null
+          done
 
   publish:
     needs: [release, build]
