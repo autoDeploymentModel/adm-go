@@ -128,12 +128,15 @@ jobs:
         include:
           - os: windows-latest
             platform: windows
+            arch: amd64
           # macOS 产物按 arm64 构建；prepare-agent-binary.mjs 选的是 Darwin_arm64 包。
           - os: macos-15
             platform: darwin
+            arch: arm64
           # Wails v3.1 默认 GTK4 + WebKitGTK 6.0，Ubuntu 22.04 没有 webkitgtk-6.0-dev。
           - os: ubuntu-24.04
             platform: linux
+            arch: amd64
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -266,6 +269,11 @@ jobs:
             exit 1
           fi
 
+          # 发布资产统一命名：adm-go-{版本号}-{平台}-{架构}.{后缀}
+          # 打包工具产出的名字（ADM-Go.deb / ADM-Go.dmg / ADM-Go-amd64-installer.exe）
+          # 不带完整平台架构，下载时无法区分，这里在上传时统一改名。
+          PREFIX="adm-go-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}"
+
           # gh release upload 按 tag 查 Release，草稿 Release 的 tag 接口会 404；
           # 这里直接用 release_id 走 upload_url，才能可靠上传草稿资产。
           UPLOAD_URL=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq '.upload_url' | sed 's/{?name,label}//')
@@ -275,7 +283,8 @@ jobs:
           fi
 
           for file in "${files[@]}"; do
-            name=$(basename "$file")
+            ext="${file##*.}"
+            name="${PREFIX}.${ext}"
             # 重跑时先删同名资产，避免 422
             existing_id=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
               --jq ".[] | select(.name == \"$name\") | .id" 2>/dev/null | head -n 1 || true)
