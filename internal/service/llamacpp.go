@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"admgo/internal/config"
+	"admgo/internal/logging"
 	"admgo/internal/platform"
 )
 
@@ -60,7 +61,12 @@ func (u *UpdateService) llamacppLocalVersion() string {
 	return strings.Split(text, "\n")[0]
 }
 
-func (u *UpdateService) installLlamaCpp(url string) error {
+func (u *UpdateService) installLlamaCpp(url string) (err error) {
+	defer func() {
+		if err != nil {
+			logging.Errorf("update", "llamacpp.install.fail", "llama.cpp 安装失败", map[string]any{"url": url, "err": err.Error()})
+		}
+	}()
 	if strings.TrimSpace(url) == "" || !strings.HasPrefix(url, "http") {
 		return fmt.Errorf("下载地址无效: %s", url)
 	}
@@ -68,6 +74,7 @@ func (u *UpdateService) installLlamaCpp(url string) error {
 	if err != nil {
 		return err
 	}
+	logging.Infof("update", "llamacpp.install.start", "开始安装 llama.cpp", map[string]any{"url": url, "dir": dir})
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("创建 llamacpp 目录失败: %w", err)
 	}
@@ -127,6 +134,7 @@ func (u *UpdateService) installLlamaCpp(url string) error {
 		}
 	}
 	emitEvent("llamacpp-download-progress", map[string]any{"status": "done", "progress": 100})
+	logging.Infof("update", "llamacpp.install.done", "llama.cpp 安装完成", map[string]any{"dir": dir, "files": copied})
 	return nil
 }
 

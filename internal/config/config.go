@@ -105,6 +105,60 @@ func localAppDataDir() (string, error) {
 	return "", errors.New("无法确定本地应用数据目录（LOCALAPPDATA）")
 }
 
+// 安装目录可写性探测结果缓存：exe 所在目录在进程生命周期内不会变化。
+var (
+	installDirWritableOnce sync.Once
+	installDirWritable     bool
+)
+
+// canWriteInstallDir 通过创建临时文件判断 exe 所在目录能否写入。
+// 机器级安装（Program Files）与 MSIX 只读包下不可写，运行时数据必须换到用户目录，
+// 否则 config.json / models / llamacpp 全部创建失败（llama.cpp 下载会直接报错）。
+func canWriteInstallDir(exe string) bool {
+	installDirWritableOnce.Do(func() {
+		f, err := os.CreateTemp(exe, ".adm-go-write-*")
+		if err != nil {
+			return
+		}
+		name := f.Name()
+		_ = f.Close()
+		_ = os.Remove(name)
+		installDirWritable = true
+	})
+	return installDirWritable
+}
+
+// admUserDataDir 返回 Tauri 版 ADM 的用户数据目录（%LOCALAPPDATA%\ADM）。
+// 与桌面版共享 config.json / models / llamacpp，也是安装目录不可写时的落点。
+func admUserDataDir() (string, error) {
+	base, err := localAppDataDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, AppName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// windowsRootDir 选择 Windows 运行时数据根目录：exe 目录可写时沿用便携/开发布局，
+// 不可写时回退 ADM 用户数据目录（与 Tauri 版共享配置与模型）。
+func windowsRootDir() (string, error) {
+	exe, err := exeDir()
+	if err != nil {
+		return "", err
+	}
+	return pickWindowsRoot(exe, canWriteInstallDir(exe))
+}
+
+func pickWindowsRoot(exe string, writable bool) (string, error) {
+	if writable {
+		return exe, nil
+	}
+	return admUserDataDir()
+}
+
 func DataDir() (string, error) {
 	if v := strings.TrimSpace(os.Getenv("ADM_GO_DATA_DIR")); v != "" {
 		abs, err := filepath.Abs(v)
@@ -115,7 +169,7 @@ func DataDir() (string, error) {
 		return abs, nil
 	}
 	if runtime.GOOS == "windows" {
-		return exeDir()
+		return windowsRootDir()
 	}
 	home, err := homeDir()
 	if err != nil {
@@ -151,6 +205,11 @@ func BaseDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// 只读安装目录（Program Files 机器级安装 / MSIX）：模型与 llama.cpp 必须放到可写的
+	// 用户目录，否则下载或解压会因 Access is denied 失败
+	if !canWriteInstallDir(exe) {
+		return admUserDataDir()
+	}
 	if st, err := os.Stat(filepath.Join(exe, "llamacpp")); err == nil && st.IsDir() {
 		return exe, nil
 	}
@@ -166,9 +225,6 @@ func BaseDir() (string, error) {
 			}
 			dir = parent
 		}
-	}
-	if st, err := os.Stat(filepath.Join(exe, "llamacpp")); err == nil && st.IsDir() {
-		return exe, nil
 	}
 	return exe, nil
 }

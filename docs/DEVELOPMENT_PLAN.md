@@ -138,7 +138,7 @@ Agent 视图内部模块（全部需要行为对齐）：
 
 | 内容 | Windows | macOS / Linux |
 | --- | --- | --- |
-| 数据根目录 | 可执行文件目录（`get_data_dir` 回退 exe 目录） | `~/Library/Application Support/com.adm.admapp`（macOS） / `~/.local/share/com.adm.admapp`（Linux） |
+| 数据根目录 | 可执行文件目录（`get_data_dir` 回退 exe 目录）；exe 目录不可写时回退 `%LOCALAPPDATA%\ADM`（机器级安装 / MSIX） | `~/Library/Application Support/com.adm.admapp`（macOS） / `~/.local/share/com.adm.admapp`（Linux） |
 | `config.json` | `<数据根>/config.json` | 同左 |
 | 模型 | `<数据根>/models` | 同左 |
 | llama.cpp | `<base_dir>/llamacpp` | 同左 |
@@ -154,6 +154,8 @@ Agent 视图内部模块（全部需要行为对齐）：
 | 项目记忆 | `{workspace data_dir}/project_memory.json` | 同左 |
 
 `get_base_dir` 的 Windows 回退顺序：资源目录（存在 `llamacpp/`）→ 当前目录向上查找 `llamacpp/` → exe 目录。macOS/Linux 固定用户数据目录。Go 侧必须逐条复刻。
+
+> 安装目录不可写时（机器级安装进 Program Files、MSIX 只读包）不能沿用 exe 目录：`config.json`、模型与 `llamacpp` 都会因 Access is denied 创建失败。此时 `get_data_dir` / `get_base_dir` 回退 `%LOCALAPPDATA%\ADM`（与 Tauri 版共享配置、模型与 llama.cpp）。Windows NSIS 默认按用户安装到 `$LOCALAPPDATA\ADM`，与 Tauri 版同一安装目录且无需 UAC，安装目录即数据目录；需要机器级安装时显式传 `INSTALL_SCOPE=machine`（装到 Program Files，数据走上述回退）。
 
 ### 2.6 外部地址
 

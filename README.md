@@ -30,7 +30,7 @@ wails3 build
 
 常用环境变量：
 
-- `ADM_GO_DATA_DIR`：数据根目录（Windows 默认 exe 目录；可指向 ADM 数据目录共享配置）
+- `ADM_GO_DATA_DIR`：数据根目录（Windows 默认 exe 目录；exe 目录不可写时回退 `%LOCALAPPDATA%\ADM`，与 Tauri 版共享配置/模型）
 - `ADM_GO_MODELS_DIR` / `ADM_GO_LLAMACPP_DIR`：复用已有模型 / llama.cpp
 - `ADM_GO_DEBUG=1`：打开 WebView2 调试端口 9222 与 debug 日志
 
