@@ -26,7 +26,10 @@ func (u *UpdateService) llamacppDownloadURL() (string, error) {
 	case "linux":
 		return "https://adm.tuduoduo.top/llamacpp/ubuntu-vulkan.tar.gz", nil
 	case "windows":
-		if exec.Command("nvidia-smi").Run() == nil {
+		// nvidia-smi 是控制台程序，不隐藏会闪出命令行窗口（检查新版本时触发）
+		nvCmd := exec.Command("nvidia-smi")
+		platform.ConfigureHidden(nvCmd)
+		if nvCmd.Run() == nil {
 			return "https://adm.tuduoduo.top/llamacpp/windows-CUDA12.zip", nil
 		}
 		return "https://adm.tuduoduo.top/llamacpp/vulkan.zip", nil

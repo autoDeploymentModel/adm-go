@@ -98,43 +98,67 @@ func detectNvidiaSMI() []GPUInfo {
 		if len(parts) < 3 {
 			continue
 		}
+		name := strings.TrimSpace(parts[0])
 		total, _ := strconv.ParseUint(strings.TrimSpace(parts[1]), 10, 64)
 		used, _ := strconv.ParseUint(strings.TrimSpace(parts[2]), 10, 64)
 		out = append(out, GPUInfo{
-			Name:      strings.TrimSpace(parts[0]),
-			TotalVRAM: total * 1024 * 1024,
-			UsedVRAM:  used * 1024 * 1024,
+			Name:         name,
+			TotalVRAM:    total * 1024 * 1024,
+			UsedVRAM:     used * 1024 * 1024,
+			IsIntegrated: isIntegratedGPU(name),
 		})
 	}
 	return out
 }
 
+// detectWindowsGPUs 以 nvidia-smi 的准确显存覆盖 CIM 结果：Win32_VideoController.AdapterRAM
+// 是 UInt32，4GB 以上会被截断（如 11GB 的 RTX 2080 Ti 报成 4GB）。
 func detectWindowsGPUs() []GPUInfo {
-	cmd := exec.Command("powershell", "-NoProfile", "-Command",
-		"Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Csv -NoTypeInformation")
+	nvInfo := detectNvidiaSMI()
+	nvConsumed := make([]bool, len(nvInfo))
+
+	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+		"Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + '|' + $_.AdapterRAM }")
 	configureHidden(cmd)
 	raw, err := cmd.Output()
 	if err != nil {
-		return nil
+		return nvInfo
 	}
 	var out []GPUInfo
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
-	for i, line := range lines {
-		if i == 0 || strings.TrimSpace(line) == "" {
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
-		parts := strings.Split(line, ",")
-		if len(parts) < 2 {
+		idx := strings.LastIndex(line, "|")
+		if idx < 0 {
 			continue
 		}
-		name := strings.Trim(strings.TrimSpace(parts[0]), `"`)
-		ram, _ := strconv.ParseUint(strings.Trim(strings.TrimSpace(parts[1]), `"`), 10, 64)
-		if name == "" {
+		name := strings.TrimSpace(line[:idx])
+		if name == "" || isVirtualDisplayDevice(name) {
 			continue
 		}
 		lower := strings.ToLower(name)
-		integrated := strings.Contains(lower, "intel") || strings.Contains(lower, "radeon graphics") || strings.Contains(lower, "vega")
-		out = append(out, GPUInfo{Name: name, TotalVRAM: ram, IsIntegrated: integrated})
+		var total, used uint64
+		matched := false
+		for i, nv := range nvInfo {
+			if nvConsumed[i] || strings.ToLower(nv.Name) != lower {
+				continue
+			}
+			nvConsumed[i] = true
+			total, used, matched = nv.TotalVRAM, nv.UsedVRAM, true
+			break
+		}
+		if !matched {
+			total, _ = strconv.ParseUint(strings.TrimSpace(line[idx+1:]), 10, 64)
+		}
+		out = append(out, GPUInfo{
+			Name:         name,
+			TotalVRAM:    total,
+			UsedVRAM:     used,
+			IsIntegrated: isIntegratedGPU(name),
+		})
 	}
 	return out
 }
@@ -182,6 +206,40 @@ func detectLinuxGPUs() []GPUInfo {
 		out = append(out, GPUInfo{Name: line, IsIntegrated: integrated})
 	}
 	return out
+}
+
+// isIntegratedGPU 名称启发式判断核显，与桌面端 Rust 实现保持一致：
+// 只在高置信度时判为集显，误把独显当核显会让模型被排除到错误的设备上。
+func isIntegratedGPU(name string) bool {
+	n := strings.ToLower(name)
+	if strings.Contains(n, "arc") || strings.Contains(n, "xe max") {
+		return false
+	}
+	if strings.Contains(n, "intel") || strings.Contains(n, "uhd") || strings.Contains(n, "iris") {
+		return true
+	}
+	if strings.Contains(n, "radeon") || strings.Contains(n, "amd") {
+		if strings.Contains(n, "rx ") || strings.Contains(n, "pro ") {
+			return false
+		}
+		return strings.Contains(n, "graphics") || strings.Contains(n, "vega")
+	}
+	return false
+}
+
+// isVirtualDisplayDevice 识别虚拟/远程显示设备（向日葵 OrayIdDDriver、微软基本适配器、
+// Hyper-V、VMware、VBox、间接显示驱动等）：它们没有真实显存，混入显卡列表会造成误导。
+func isVirtualDisplayDevice(name string) bool {
+	n := strings.ToLower(name)
+	for _, kw := range []string{
+		"microsoft basic", "remote display", "iddriver", "idddriver", "oray",
+		"indirect display", "display link", "parsec", "hyper-v", "virtual", "vbox", "vmware",
+	} {
+		if strings.Contains(n, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func GetHwinfo(kind string) (map[string]any, error) {
