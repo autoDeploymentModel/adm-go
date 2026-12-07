@@ -2,6 +2,10 @@
 
 ADM 桌面端的 Wails v3 实现。目标是与现有 Tauri 版 ADM **页面、交互、配置与数据契约 1:1 对齐**，并继续复用同一套 `admAgent` 服务端与本地模型运行时。
 
+## 下载
+
+安装包与更新见 [GitHub Releases](https://github.com/autoDeploymentModel/adm-go/releases)。
+
 ## 当前状态
 
 已进入实现阶段（M0–M2 基础链路可运行）：
