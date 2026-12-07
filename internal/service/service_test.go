@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,42 @@ func TestCompareVersion(t *testing.T) {
 	}
 	if compareVersion("1.0", "1.0.1") >= 0 {
 		t.Fatal("1.0 should be older than 1.0.1")
+	}
+}
+
+func TestParseLlamaVersion(t *testing.T) {
+	cases := map[string]string{
+		"version: 1.0.6 (build 1, commit c9b77c4)":                "1.0.6",
+		"banner line\nversion: 1.0.6 (build 1, commit c9b77c4)\n": "1.0.6",
+		"llama-server version: 1.0.6":                             "1.0.6",
+		"version:b10506 (7c94959)":                                "b10506",
+		"no build metadata":                                       "",
+	}
+	for in, want := range cases {
+		if got := parseLlamaVersion(in); got != want {
+			t.Fatalf("parseLlamaVersion(%q)=%q want %q", in, got, want)
+		}
+	}
+	// 修复回归：本地版本输出整行直接参与比较时会被误判为落后。
+	if compareVersion("1.0.6", parseLlamaVersion("version: 1.0.6 (build 1, commit c9b77c4)")) != 0 {
+		t.Fatal("local version should equal remote version 1.0.6")
+	}
+}
+
+func TestIsDialogCancelError(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{errors.New("cancelled by user"), true},
+		{errors.New("user canceled"), true},
+		{errors.New("应用未初始化"), false},
+	}
+	for _, c := range cases {
+		if got := isDialogCancelError(c.err); got != c.want {
+			t.Fatalf("isDialogCancelError(%v)=%v want %v", c.err, got, c.want)
+		}
 	}
 }
 

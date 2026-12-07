@@ -185,9 +185,19 @@ func (s *SystemService) PickFile(title string) (string, error) {
 	}
 	path, err := dialog.PromptForSingleSelection()
 	if err != nil {
+		// Wails 在用户取消时返回 "cancelled by user" 错误，而 Tauri 版对话框取消只返回
+		// 空值。这里统一归一化为「空路径 + 无错误」，前端按用户取消静默结束，不再弹
+		// "打开文件选择器失败" 的误报。
+		if isDialogCancelError(err) {
+			return "", nil
+		}
 		return "", err
 	}
 	return path, nil
+}
+
+func isDialogCancelError(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "cancel")
 }
 
 func (s *SystemService) ClipboardReadText() (string, error) {

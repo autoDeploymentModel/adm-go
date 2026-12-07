@@ -55,6 +55,8 @@ ManifestDPIAware true
 !define MUI_UNICON "..\icon.ico"
 # !define MUI_WELCOMEFINISHPAGE_BITMAP "resources\leftimage.bmp" #Include this to add a bitmap on the left side of the Welcome Page. Must be a size of 164x314
 !define MUI_FINISHPAGE_NOAUTOCLOSE # Wait on the INSTFILES page so the user can take a look into the details of the installation steps
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXECUTABLE}" # Installer finishes by launching the freshly installed app
+!define MUI_FINISHPAGE_RUN_TEXT "Run ADM-GO"
 !define MUI_ABORTWARNING # This will warn the user if they exit from the installer.
 
 !insertmacro MUI_PAGE_WELCOME # Welcome to the installer page.
@@ -84,10 +86,36 @@ Function .onInit
    !insertmacro wails.checkArchitecture
 FunctionEnd
 
+; Kill running processes before install/uninstall: closing the window only hides
+; the app to the tray, and launching again is swallowed by single-instance
+; handling. While the process lives, ADM-Go.exe / admAgent.exe stay locked and the
+; NSIS File copy fails, leaving the old version behind. Sidecars are filtered by
+; install directory so same-named processes from other apps are left alone.
+; taskkill/none found returns a non-zero code, which is expected and ignored.
+!macro KILL_RUNNING_APP
+    nsExec::Exec 'taskkill /F /IM "${PRODUCT_EXECUTABLE}"'
+    Pop $0
+    nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process admAgent -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq '$INSTDIR\admAgent.exe' } | Stop-Process -Force"`
+    Pop $0
+    nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq '$INSTDIR\llamacpp\llama-server.exe' -or $$_.Path -eq '$LOCALAPPDATA\ADM-Go\llamacpp\llama-server.exe' } | Stop-Process -Force"`
+    Pop $0
+    Sleep 500
+!macroend
+
+Function KillRunningApp
+    !insertmacro KILL_RUNNING_APP
+FunctionEnd
+
+Function un.KillRunningApp
+    !insertmacro KILL_RUNNING_APP
+FunctionEnd
+
 Section
     !insertmacro wails.setShellContext
 
     !insertmacro wails.webview2runtime
+
+    Call KillRunningApp
 
     SetOutPath $INSTDIR
     
@@ -108,6 +136,8 @@ SectionEnd
 
 Section "uninstall" 
     !insertmacro wails.setShellContext
+
+    Call un.KillRunningApp
 
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
 

@@ -831,7 +831,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 
 ### 7.4 安装包/签名/CI
 
-- Windows：NSIS，WebView2 bootstrapper（Wails 默认）；签名复用 `signtool` 流程；
+- Windows：NSIS，WebView2 bootstrapper（Wails 默认）；签名复用 `signtool` 流程；安装/卸载前由 `project.nsi` 的 `KillRunningApp` 结束驻留托盘的 `ADM-Go.exe`，并按安装目录过滤结束 `admAgent.exe` / `llama-server.exe`，避免文件占用导致覆盖失败、旧版本残留；路径不同的同名进程（如 Tauri 版 ADM 的 sidecar）不受影响；完成页默认勾选 `Run ADM-GO`，点击 Finish 后自动启动新版本（静默安装不自动启动，避免影响自动化）；
 - macOS：DMG，`codesign` + `notarytool`，最低系统 10.15；Intel/Apple Silicon/Universal 至少 arm64；
 - Linux：deb + AppImage；deb 依赖需显式声明：
   - `libwebkit2gtk-4.1-0`（若 GTK3）或 WebKitGTK 6.0 对应包（GTK4）

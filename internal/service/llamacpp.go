@@ -61,6 +61,12 @@ func (u *UpdateService) llamacppLocalVersion() string {
 	if text == "" {
 		return "未知"
 	}
+	// 原始输出形如 "version: 1.0.6 (build 1, commit c9b77c4)"，直接整行参与
+	// compareVersion 会把 "version:" 当成版本段（解析为 0），导致本地版本被误判为
+	// 落后而反复提示更新；这里只取版本号本身，与更新清单里的版本号对齐。
+	if v := parseLlamaVersion(text); v != "" {
+		return v
+	}
 	return strings.Split(text, "\n")[0]
 }
 

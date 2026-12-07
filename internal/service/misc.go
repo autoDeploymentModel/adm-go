@@ -426,6 +426,9 @@ func (u *UpdateService) InstallAppUpdate(path string) error {
 		}
 		cmd = exec.Command(abs)
 	}
+	// Windows 下 cmd /c start 会先开一个控制台窗口，不隐藏会在点击升级时闪一下；
+	// 与检查更新里的 nvidia-smi / llama-server 探测同样处理。
+	platform.ConfigureHidden(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动安装程序失败: %w", err)
 	}
