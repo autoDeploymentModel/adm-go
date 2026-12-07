@@ -1236,7 +1236,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 ### 12.3 本地运行
 
 ```bash
-# 1. 准备 sidecar（从 ../src-tauri/binaries 或 ../adm-binaries 取最新包）
+# 1. 准备 sidecar（从 ../admAgent 编译产物 / ../src-tauri/binaries / ../adm-binaries 取最新）
 node scripts/prepare-agent-binary.mjs
 
 # 2. 构建（自动 sync + 生成 bindings）

@@ -22,7 +22,7 @@ ADM 桌面端的 Wails v3 实现。目标是与现有 Tauri 版 ADM **页面、�
 ## 开发
 
 ```bash
-# 准备 admAgent sidecar（优先 ../src-tauri/binaries，其次 ../adm-binaries）
+# 准备 admAgent sidecar（取 ../admAgent 编译产物 / ../src-tauri/binaries / ../adm-binaries 中最新的一份）
 node scripts/prepare-agent-binary.mjs
 
 # 同步 ../src、生成 bindings、构建
