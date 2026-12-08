@@ -30,7 +30,9 @@ func (s *SettingsService) SaveSettings(settings config.Settings) (config.SaveSet
 	changed := old.AgentVisionModel != settings.AgentVisionModel ||
 		old.AgentProxy != settings.AgentProxy ||
 		old.AgentAllowAllTools != settings.AgentAllowAllTools ||
-		derefBool(old.AgentProjectMemorySync, true) != derefBool(settings.AgentProjectMemorySync, true)
+		derefBool(old.AgentProjectMemorySync, true) != derefBool(settings.AgentProjectMemorySync, true) ||
+		derefBool(old.AgentBrowserEnabled, false) != derefBool(settings.AgentBrowserEnabled, false) ||
+		derefBool(old.AgentBrowserHeadless, true) != derefBool(settings.AgentBrowserHeadless, true)
 	if changed {
 		provider, model := "admAgent", "adm-models"
 		vision := config.NormalizeVisionModel(settings.AgentVisionModel)
@@ -49,6 +51,14 @@ func (s *SettingsService) SaveSettings(settings config.Settings) (config.SaveSet
 			msg := "Agent 服务未运行，已保存到本地，启动后自动同步"
 			result.AgentSyncError = &msg
 			logging.Warnf("desktop.config", "desktop.config.sync_skipped", "agent not running", map[string]any{"err": err.Error()})
+		}
+		if err := s.agent.ApplyBrowserConfig(map[string]any{
+			"enabled":  derefBool(settings.AgentBrowserEnabled, false),
+			"headless": derefBool(settings.AgentBrowserHeadless, true),
+		}); err != nil {
+			msg := "浏览器设置已保存到本地，服务启动后自动同步"
+			result.AgentSyncError = &msg
+			logging.Warnf("desktop.config", "desktop.browser.sync_failed", "sync browser config failed", map[string]any{"err": err.Error()})
 		}
 	}
 	return result, nil

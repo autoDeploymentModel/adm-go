@@ -62,6 +62,8 @@ type Settings struct {
 	AgentAllowAllTools      bool             `json:"agent_allow_all_tools"`
 	AgentConcurrentSessions bool             `json:"agent_concurrent_sessions"`
 	AgentProjectMemorySync  *bool            `json:"agent_project_memory_sync,omitempty"`
+	AgentBrowserEnabled     *bool            `json:"agent_browser_enabled,omitempty"`
+	AgentBrowserHeadless    *bool            `json:"agent_browser_headless,omitempty"`
 	AgentModelSyncPending   bool             `json:"agent_model_sync_pending"`
 }
 

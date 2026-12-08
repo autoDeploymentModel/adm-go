@@ -741,15 +741,30 @@ func (m *Manager) HTTPRequest(method, path string, body any) (any, error) {
 }
 
 func (m *Manager) ApplyDesktopConfig(patch map[string]any) error {
+	return m.applyConfig("/v1/config/desktop", patch)
+}
+
+// ApplyBrowserConfig writes the browser.enabled and browser.headless settings.
+func (m *Manager) ApplyBrowserConfig(patch map[string]any) error {
+	return m.applyConfig("/v1/config/browser", patch)
+}
+
+func (m *Manager) applyConfig(path string, patch map[string]any) error {
 	if !m.health() {
 		return fmt.Errorf("Agent 服务未运行")
 	}
-	status, raw, err := m.request(http.MethodPatch, "/v1/config/desktop", patch, 10*time.Second)
+	status, raw, err := m.request(http.MethodPatch, path, patch, 10*time.Second)
 	if err != nil {
 		return err
 	}
 	if status < 200 || status >= 300 {
 		return fmt.Errorf("HTTP %d %s", status, string(raw))
+	}
+	var result struct {
+		ReloadErrors []string `json:"reload_errors"`
+	}
+	if err := json.Unmarshal(raw, &result); err == nil && len(result.ReloadErrors) > 0 {
+		return fmt.Errorf("部分工作区需重启 Agent: %s", strings.Join(result.ReloadErrors, "; "))
 	}
 	return nil
 }
@@ -800,6 +815,12 @@ func (m *Manager) applyStartupConfig() {
 	}
 	if err := m.ApplyDesktopConfig(patch); err != nil {
 		logging.Warnf("desktop.config", "desktop.config.sync_failed", "sync desktop config failed", map[string]any{"err": err.Error()})
+	}
+	if err := m.ApplyBrowserConfig(map[string]any{
+		"enabled":  derefBool(settings.AgentBrowserEnabled, false),
+		"headless": derefBool(settings.AgentBrowserHeadless, true),
+	}); err != nil {
+		logging.Warnf("desktop.config", "desktop.browser.sync_failed", "sync browser config failed", map[string]any{"err": err.Error()})
 	}
 }
 
