@@ -60,7 +60,6 @@ type Settings struct {
 	AgentVisionModel        string           `json:"agent_vision_model"`
 	AgentProxy              AgentProxyConfig `json:"agent_proxy"`
 	AgentAllowAllTools      bool             `json:"agent_allow_all_tools"`
-	AgentConcurrentSessions bool             `json:"agent_concurrent_sessions"`
 	AgentProjectMemorySync  *bool            `json:"agent_project_memory_sync,omitempty"`
 	AgentBrowserEnabled     *bool            `json:"agent_browser_enabled,omitempty"`
 	AgentBrowserHeadless    *bool            `json:"agent_browser_headless,omitempty"`

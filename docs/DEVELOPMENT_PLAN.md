@@ -746,7 +746,6 @@ adm-go/
 | `agent_vision_model` | string | `""` | `provider/model`，空 = 内置 |
 | `agent_proxy` | object | `{enabled:false,url:""}` | 仅 admAgent 使用 |
 | `agent_allow_all_tools` | bool | `false` | `options.bash_allow_all` |
-| `agent_concurrent_sessions` | bool | `false` | 同目录多会话并行 |
 | `agent_project_memory_sync` | bool? | null（按开启） | `options.project_memory_sync` |
 | `agent_model_sync_pending` | bool | `false` | 模型配置待推送 |
 
@@ -1145,7 +1144,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 - [ ] Todo 面板、未完成提示
 - [ ] 微信跟随开关
 - [ ] 自动续跑（10 轮/2 轮无进展/开关）
-- [ ] 并发会话（开关/上限 3/跨会话拒绝/写冲突提示）
+- [ ] 并发会话（始终允许/同会话排队/写冲突提示）
 - [ ] 假完成检测、引擎崩溃/连接拒绝分类提示
 - [ ] 状态栏 Token/工具调用/交互轮次
 - [ ] 拖拽选择保护、主线程停顿看门狗
