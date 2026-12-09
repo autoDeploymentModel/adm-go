@@ -2,13 +2,8 @@ name: Build and Release
 
 on:
   push:
-    branches:
-      - main
-    paths:
-      - version.go
     tags:
       - 'v*'
-  workflow_dispatch:
 
 concurrency:
   group: adm-go-build-${{ github.ref }}

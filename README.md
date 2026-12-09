@@ -40,7 +40,7 @@ wails3 build
 
 ## 版本号
 
-只修改根目录 [`version.go`](version.go) 的 `Version`，它是唯一版本来源。本地 `wails3 build` / `wails3 task build` 会先执行 `scripts/sync-version.mjs`，自动同步到 `build/config.yml`、macOS `Info.plist`、Windows `info.json` 和 Linux `nfpm.yaml`。CI 同样从 `version.go` 读版本：改动推送到 `main`、推送 `v*` tag 或手动 dispatch 都会按它构建发布；tag 与 `version.go` 不一致会直接报错。
+只修改根目录 [`version.go`](version.go) 的 `Version`，它是唯一版本来源。本地 `wails3 build` / `wails3 task build` 会先执行 `scripts/sync-version.mjs`，自动同步到 `build/config.yml`、macOS `Info.plist`、Windows `info.json` 和 Linux `nfpm.yaml`。CI 只在推送 `v*` tag 时触发，同样从 `version.go` 读版本；tag 与 `version.go` 不一致会直接报错。
 
 ## 上游
 

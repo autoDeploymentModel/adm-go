@@ -842,7 +842,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 
 ### 7.5 版本与更新通道
 
-- 版本号唯一来源是根目录 `version.go` 的 `Version`：`common:build:frontend` 先跑 `scripts/sync-version.mjs` 写入 `build/config.yml` / `Info.plist` / `windows/info.json` / `nfpm.yaml`，本地与 CI 走同一条链路；CI 由 push `main`（仅 `version.go` 变更）、push `v*` tag 或手动 dispatch 触发，tag 与 `version.go` 不一致直接报错；
+- 版本号唯一来源是根目录 `version.go` 的 `Version`：`common:build:frontend` 先跑 `scripts/sync-version.mjs` 写入 `build/config.yml` / `Info.plist` / `windows/info.json` / `nfpm.yaml`，本地与 CI 走同一条链路；CI 仅在推送 `v*` tag 时触发，tag 与 `version.go` 不一致直接报错；
 - ADM-Go 使用独立版本号（建议从 `0.1.0` 或与 ADM 对齐的 `0.8.7-go.1`，见 D6）；
 - 独立更新清单 `update-adm-go.json`（D4），避免把 Tauri 版安装包当成 ADM-Go 升级包；
 - 未配置独立清单前，`check_update` 应返回“当前通道未启用”，不得回退到 ADM 的 `update.json`。
