@@ -2,14 +2,13 @@ name: Build and Release
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - version.go
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag, e.g. v0.1.0 (empty = build/config.yml version)'
-        required: false
-        type: string
 
 concurrency:
   group: adm-go-build-${{ github.ref }}
@@ -42,21 +41,19 @@ jobs:
         id: version
         shell: bash
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG="${{ github.ref_name }}"
-          elif [ -n "${{ inputs.tag }}" ]; then
-            TAG="${{ inputs.tag }}"
-          else
-            VERSION=$(node -e "const fs=require('fs');const s=fs.readFileSync('build/config.yml','utf8');const m=s.match(/version:\\s*\"([^\"]+)\"/);process.stdout.write(m?m[1]:'0.0.0')")
-            TAG="v$VERSION"
+          # 版本号唯一来源是 version.go；tag 只是发布标记，必须与之一致。
+          VERSION=$(node -e "const fs=require('fs');const s=fs.readFileSync('version.go','utf8');const m=s.match(/Version\s*=\s*\"([^\"]+)\"/);process.stdout.write(m?m[1]:'')")
+          if [ -z "$VERSION" ]; then
+            echo "::error::无法从 version.go 解析版本号"
+            exit 1
           fi
-          case "$TAG" in
-            v*) ;;
-            *) TAG="v$TAG" ;;
-          esac
-          VERSION="${TAG#v}"
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-            echo "::error::无法从 tag '$TAG' 解析版本号"
+            echo "::error::version.go 中的版本号 '$VERSION' 不合法"
+            exit 1
+          fi
+          TAG="v$VERSION"
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "$TAG" ]; then
+            echo "::error::tag '${{ github.ref_name }}' 与 version.go 的版本号 '$VERSION' 不一致；版本号以 version.go 为准"
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -196,10 +193,6 @@ jobs:
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
-      - name: Set application version
-        shell: bash
-        run: node scripts/ci-set-version.mjs "$VERSION"
 
       - name: Prepare admAgent sidecar
         shell: bash
