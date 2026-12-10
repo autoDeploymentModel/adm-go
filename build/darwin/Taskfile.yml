@@ -11,6 +11,10 @@ tasks:
   build:
     summary: Builds the application
     cmds:
+      # Refresh bin/admAgent before every platform build: package / package:dmg
+      # paths do not run the root `build` task, so without this the .app bundle
+      # would copy a stale sidecar.
+      - task: common:prepare:agent
       # The experimental CGO-free backend (-tags purego, or WAILS_PUREGO=1) needs
       # no C toolchain, so it builds natively on every host; cgo builds
       # cross-compile through Docker.

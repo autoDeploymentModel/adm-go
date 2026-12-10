@@ -18,6 +18,10 @@ tasks:
   build:
     summary: Builds the application for Windows
     cmds:
+      # Refresh bin/admAgent.exe before every platform build: packaging paths
+      # (windows:package / create:nsis:installer) do not run the root `build`
+      # task, so without this the installer would bundle a stale sidecar.
+      - task: common:prepare:agent
       # Auto-detect CGO: if CGO_ENABLED=1, use Docker; otherwise use native Go cross-compile
       - task: '{{if and (ne OS "windows") (eq .CGO_ENABLED "1")}}build:docker{{else}}build:native{{end}}'
         vars:

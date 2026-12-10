@@ -17,6 +17,10 @@ tasks:
   build:
     summary: Builds the application for Linux
     cmds:
+      # Refresh bin/admAgent before every platform build: package / create:*
+      # paths do not run the root `build` task, so without this the deb/rpm/
+      # AppImage packages would bundle a stale sidecar.
+      - task: common:prepare:agent
       # The experimental CGO-free backend (-tags purego, or WAILS_PUREGO=1) uses
       # the Go toolchain directly on every host and architecture.
       - task: '{{if or (ne .CGO_ENABLED "1") (and (eq OS "linux") (eq .HAS_CC "true") (eq .TARGET_ARCH ARCH))}}build:native{{else}}build:docker{{end}}'

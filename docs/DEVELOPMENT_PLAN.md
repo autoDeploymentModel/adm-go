@@ -802,13 +802,13 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 | `frontend:sync` | `node scripts/sync-frontend.mjs`（复制 `../src` + `web/` 到 `frontend/dist`） |
 | `frontend:verify` | `node scripts/verify-frontend.mjs`（哈希比对，CI 用） |
 | `frontend:check` | 对 `frontend/dist/**/*.js` 跑 `node --check`；对 `web/**` 跑语法检查 |
-| `common:prepare:agent` | 从 `adm-binaries/` 选最新平台包，解压 `admAgent` 到 `binaries/` |
+| `common:prepare:agent` | 按 mtime 从本地编译产物 / Tauri sidecar / `adm-binaries/` 压缩包中选最新 `admAgent`，复制到 `bin/admAgent(.exe)` |
 | `generate:bindings` | `wails3 generate bindings -d frontend/dist/bindings` |
-| `build` | `frontend:sync` → `prepare:agent` → `generate:bindings` → `wails3 build` |
+| `build` | `prepare:agent` → 平台 `build`（`frontend:sync` → `generate:bindings` → Go 编译） |
 | `dev` | `wails3 dev`（`dev_mode` 内自动 sync + rebuild；改前端后重跑 `frontend:sync`） |
 | `test` | `go test ./... -race` |
 | `lint` | `gofmt -l` + `go vet ./...` |
-| `package` | 平台打包（NSIS/DMG/deb/AppImage） |
+| `package` | 平台打包（NSIS/DMG/deb/AppImage）；平台 `build` 自带 `prepare:agent`，直接打包也会刷新 sidecar |
 
 > Wails v3 的 `wails3 build` 内部走 Taskfile；平台任务在 `build/<platform>/Taskfile.yml` 中自定义 sidecar 复制与安装包步骤。
 
@@ -816,9 +816,11 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 
 | 平台 | 放置位置 | 打包任务 |
 | --- | --- | --- |
-| Windows | 安装目录，与 `ADM-Go.exe` 同目录 `admAgent.exe` | NSIS `File` 指令；`prepare-agent-binary` 选 `_Windows_x86_64.zip` |
-| macOS | `ADM-Go.app/Contents/MacOS/admAgent` | `.app` 组装后 copy；通用二进制/arm64 校验 `lipo -archs` |
-| Linux | `/usr/bin/admAgent`（deb）/ `AppDir/usr/bin/admAgent`（AppImage） | deb `install` 规则；AppImage `AppRun` 前复制 |
+| Windows | 安装目录，与 `ADM-Go.exe` 同目录 `admAgent.exe` | NSIS `File` 指令读取 `bin/admAgent.exe`；`prepare-agent-binary` 选 `_Windows_x86_64.zip` |
+| macOS | `ADM-Go.app/Contents/MacOS/admAgent` | `.app` 组装后 copy `bin/admAgent`；通用二进制/arm64 校验 `lipo -archs` |
+| Linux | `/usr/bin/admAgent`（deb）/ `AppDir/usr/bin/admAgent`（AppImage） | deb `install` 规则；AppImage `AppRun` 前复制 `bin/admAgent` |
+
+> 三个平台的 `build` 任务都会先跑 `common:prepare:agent`。`package` / `package:dmg` / `create:nsis:installer` / `create:deb` 等打包任务只依赖平台 `build`，不会走根 `build`，因此刷新必须放在平台 `build` 里，否则会打包 `bin/` 下的旧 sidecar。
 
 运行时解析顺序（与 Rust 对齐并兼容 Wails 布局）：
 
