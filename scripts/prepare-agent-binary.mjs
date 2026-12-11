@@ -116,11 +116,10 @@ function copyBinary(src) {
 function copyFromArchive(archive) {
   const tmp = fs.mkdtempSync(path.join(root, ".agent-"));
   try {
-    if (archive.path.endsWith(".zip")) {
-      execFileSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${archive.path}' -DestinationPath '${tmp}' -Force`]);
-    } else {
-      execFileSync("tar", ["-xzf", archive.path, "-C", tmp]);
-    }
+    // 不用 PowerShell 的 Expand-Archive：PSModulePath 若混入 PowerShell 7 的 Archive 模块，
+    // Windows PowerShell 5.1 会报 ExtractToDirectory 无 3 参数重载且仍以 0 退出，解压静默失败。
+    // Windows 10+ 自带 bsdtar，zip / tar.gz 均可解；macOS 系统 tar 解 tar.gz 天然保留执行位。
+    execFileSync("tar", ["-xf", archive.path, "-C", tmp]);
     const found = findFile(tmp, exeName);
     if (!found) {
       console.error(`[prepare-agent] ${rel(archive.path)} 中未找到 ${exeName}`);
