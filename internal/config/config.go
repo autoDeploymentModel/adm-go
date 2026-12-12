@@ -63,6 +63,7 @@ type Settings struct {
 	AgentProjectMemorySync  *bool            `json:"agent_project_memory_sync,omitempty"`
 	AgentBrowserEnabled     *bool            `json:"agent_browser_enabled,omitempty"`
 	AgentBrowserHeadless    *bool            `json:"agent_browser_headless,omitempty"`
+	AgentLiveReasoning      *bool            `json:"agent_live_reasoning,omitempty"`
 	AgentModelSyncPending   bool             `json:"agent_model_sync_pending"`
 }
 
