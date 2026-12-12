@@ -44,6 +44,15 @@ function rel(p) {
   return path.relative(root, p);
 }
 
+// Windows 自带 bsdtar 同时支持 zip / tar.gz；CI 的 bash 步骤里 `tar` 会解析到 Git
+// 自带的 GNU tar，它把 "D:\a\..." 的盘符当成远端主机名（Cannot connect to D: resolve failed）。
+// 因此 Windows 固定用 System32\tar.exe，不依赖 PATH 顺序。
+function tarCommand() {
+  if (platform !== "win32") return "tar";
+  const systemTar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+  return fs.existsSync(systemTar) ? systemTar : "tar";
+}
+
 function compareVersion(a, b) {
   const pa = a.split(/[.-]/);
   const pb = b.split(/[.-]/);
@@ -119,7 +128,7 @@ function copyFromArchive(archive) {
     // 不用 PowerShell 的 Expand-Archive：PSModulePath 若混入 PowerShell 7 的 Archive 模块，
     // Windows PowerShell 5.1 会报 ExtractToDirectory 无 3 参数重载且仍以 0 退出，解压静默失败。
     // Windows 10+ 自带 bsdtar，zip / tar.gz 均可解；macOS 系统 tar 解 tar.gz 天然保留执行位。
-    execFileSync("tar", ["-xf", archive.path, "-C", tmp]);
+    execFileSync(tarCommand(), ["-xf", archive.path, "-C", tmp]);
     const found = findFile(tmp, exeName);
     if (!found) {
       console.error(`[prepare-agent] ${rel(archive.path)} 中未找到 ${exeName}`);
