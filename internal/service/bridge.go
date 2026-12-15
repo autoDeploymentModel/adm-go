@@ -96,6 +96,11 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 	case "load_settings":
 		return b.settings.LoadSettings()
 	case "save_settings":
+		// settings 缺失时不能解码成零值 Settings 后整份写盘：那会把
+		// agent_workdirs 等工作目录配置清空（前端必须按 { settings } 传参）。
+		if args["settings"] == nil {
+			return nil, fmt.Errorf("save_settings: missing settings")
+		}
 		var settings config.Settings
 		if err := decode(args["settings"], &settings); err != nil {
 			return nil, err

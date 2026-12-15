@@ -1022,7 +1022,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 | `install_app_update` | `UpdateService.InstallAppUpdate` | NSIS/DMG/deb |
 | `delete_llamacpp` | `SettingsService.DeleteLlamaCpp` | 设置页删除 |
 | `load_settings` | `SettingsService.LoadSettings` | `config.json` |
-| `save_settings` | `SettingsService.SaveSettings` | 写盘 + 按需 PATCH |
+| `save_settings` | `SettingsService.SaveSettings` | 写盘 + 按需 PATCH；`args.settings` 缺失直接报错（解码成零值整份写盘会清空 `agent_workdirs` 等工作目录配置） |
 | `set_debug_logging` | `SettingsService.SetDebugLogging` | 运行时日志级别 |
 | `check_git_repo` | `SystemService.CheckGitRepo` | `git rev-parse` |
 | `is_directory` | `SystemService.IsDirectory` | 粘贴路径判定 |
