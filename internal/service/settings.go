@@ -30,6 +30,7 @@ func (s *SettingsService) SaveSettings(settings config.Settings) (config.SaveSet
 	changed := old.AgentVisionModel != settings.AgentVisionModel ||
 		old.AgentProxy != settings.AgentProxy ||
 		old.AgentAllowAllTools != settings.AgentAllowAllTools ||
+		derefBool(old.AgentLSPEnabled, true) != derefBool(settings.AgentLSPEnabled, true) ||
 		derefBool(old.AgentProjectMemorySync, true) != derefBool(settings.AgentProjectMemorySync, true) ||
 		derefBool(old.AgentBrowserEnabled, false) != derefBool(settings.AgentBrowserEnabled, false) ||
 		derefBool(old.AgentBrowserHeadless, true) != derefBool(settings.AgentBrowserHeadless, true)
@@ -44,6 +45,7 @@ func (s *SettingsService) SaveSettings(settings config.Settings) (config.SaveSet
 			"agent_proxy":        settings.AgentProxy,
 			"options": map[string]any{
 				"bash_allow_all":      settings.AgentAllowAllTools,
+				"auto_lsp":            derefBool(settings.AgentLSPEnabled, true),
 				"project_memory_sync": derefBool(settings.AgentProjectMemorySync, true),
 			},
 		}

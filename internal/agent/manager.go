@@ -810,6 +810,7 @@ func (m *Manager) applyStartupConfig() {
 		"agent_proxy":        settings.AgentProxy,
 		"options": map[string]any{
 			"bash_allow_all":      settings.AgentAllowAllTools,
+			"auto_lsp":            derefBool(settings.AgentLSPEnabled, true),
 			"project_memory_sync": derefBool(settings.AgentProjectMemorySync, true),
 		},
 	}

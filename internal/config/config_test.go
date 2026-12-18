@@ -17,6 +17,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	settings.AgentWorkdirs = []WorkDirEntry{{Path: dir, IsDefault: true}}
 	settings.AgentWorkdir = dir
 	settings.AgentProjectMemorySync = nil
+	settings.AgentLSPEnabled = nil
 
 	if _, err := SaveSettings(settings); err != nil {
 		t.Fatalf("SaveSettings: %v", err)
@@ -30,6 +31,21 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	if got.AgentProjectMemorySync != nil {
 		t.Fatalf("agent_project_memory_sync should stay nil when unset")
+	}
+	if got.AgentLSPEnabled != nil {
+		t.Fatalf("agent_lsp_enabled should stay nil when unset")
+	}
+	disabled := false
+	settings.AgentLSPEnabled = &disabled
+	if _, err := SaveSettings(settings); err != nil {
+		t.Fatalf("SaveSettings(false): %v", err)
+	}
+	got, err = LoadSettings()
+	if err != nil {
+		t.Fatalf("LoadSettings(false): %v", err)
+	}
+	if got.AgentLSPEnabled == nil || *got.AgentLSPEnabled {
+		t.Fatalf("agent_lsp_enabled=false should round-trip, got %v", got.AgentLSPEnabled)
 	}
 	if len(got.AgentWorkdirs) != 1 || got.AgentWorkdirs[0].Path != dir || !got.AgentWorkdirs[0].IsDefault {
 		t.Fatalf("unexpected workdirs: %+v", got.AgentWorkdirs)

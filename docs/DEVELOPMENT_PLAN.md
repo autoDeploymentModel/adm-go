@@ -640,6 +640,7 @@ adm-go/
   - 同一 `base|key` 去重由前端做，Go 只发请求。
 - **MCP**：`list/add/update/delete_mcp_server` 走 `/v1/config/mcp`；字段 `name/type/command/args/env/url/headers/timeout/disabled`；保存后提示重启 Agent。
 - **LSP**：前端已改为服务端状态驱动；保留 `agent_lsp_fix` / `agent_lsp_fix_targets` 命令以兼容旧前端，但主要路径是 `POST /v1/lsp/fix` + 轮询 `/v1/lsp/jobs/{id}`（通过 `agent_http_request`）。
+- **LSP 开关**：`agent_lsp_enabled` 存 `config.json`，通过 `/v1/config/desktop` 的 `options.auto_lsp` 同步；`None` 视为开启（与 ADM 同步）。
 - **项目记忆**：
   - 读：先 `GET /v1/workspaces/{id}` 取 `data_dir`，再读 `project_memory.json`；不存在/非法返回 `[]`；
   - 写：前端提交完整 anchor 数组；Go 过滤非法条目、按 `kind:value` 去重、补 `key/updated_at`，原子写 `.tmp + rename`；
@@ -746,6 +747,7 @@ adm-go/
 | `agent_vision_model` | string | `""` | `provider/model`，空 = 内置 |
 | `agent_proxy` | object | `{enabled:false,url:""}` | 仅 admAgent 使用 |
 | `agent_allow_all_tools` | bool | `false` | `options.bash_allow_all` |
+| `agent_lsp_enabled` | bool? | null（按开启） | `options.auto_lsp` |
 | `agent_project_memory_sync` | bool? | null（按开启） | `options.project_memory_sync` |
 | `agent_model_sync_pending` | bool | `false` | 模型配置待推送 |
 
@@ -779,6 +781,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 - 文件名、目录、轮转、批量、锁、schema 与 `../doc/admAgent-ai-logging-plan.md` / `admAgent-log-schema.json` 一致；
 - 桌面端只写 `adm-desktop.jsonl`；不续写旧日志；
 - `debug_logging=false` 时仍写 WARN/ERROR。
+- 运行中轮转：每 20MB 在写入前轮转（`adm-desktop.jsonl.1`–`.3` 三份备份），启动时也检查一次；旧实现只在进程启动时改名且只留一份 `.1`，长驻进程可无限增长（2026-12-18 实测 22MB+ 仍在写）。每条事件补齐 schema v1 必需字段 `v/proc="adm-desktop"/pid/boot(uuid)/seq`；JS 批量日志（`DebugLogBatch`）把嵌套 `attrs/trace` 展平并保留 `origin/doc/ui_seq`（`origin=ui` 时 schema 要求 `doc`）。
 
 ---
 

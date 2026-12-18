@@ -48,23 +48,24 @@ type WorkDirEntry struct {
 }
 
 type Settings struct {
-	LaunchParams            LaunchParams     `json:"launch_params"`
-	AgentWorkdir            string           `json:"agent_workdir"`
-	AgentWorkdirs           []WorkDirEntry   `json:"agent_workdirs"`
-	AgentDefaultProvider    string           `json:"agent_default_provider"`
-	AgentThinkingEnabled    bool             `json:"agent_thinking_enabled"`
-	AgentReasoningEffort    string           `json:"agent_reasoning_effort"`
-	AgentTemperature        *float64         `json:"agent_temperature"`
-	DebugLogging            bool             `json:"debug_logging"`
-	Language                string           `json:"language"`
-	AgentVisionModel        string           `json:"agent_vision_model"`
-	AgentProxy              AgentProxyConfig `json:"agent_proxy"`
-	AgentAllowAllTools      bool             `json:"agent_allow_all_tools"`
-	AgentProjectMemorySync  *bool            `json:"agent_project_memory_sync,omitempty"`
-	AgentBrowserEnabled     *bool            `json:"agent_browser_enabled,omitempty"`
-	AgentBrowserHeadless    *bool            `json:"agent_browser_headless,omitempty"`
-	AgentLiveReasoning      *bool            `json:"agent_live_reasoning,omitempty"`
-	AgentModelSyncPending   bool             `json:"agent_model_sync_pending"`
+	LaunchParams           LaunchParams     `json:"launch_params"`
+	AgentWorkdir           string           `json:"agent_workdir"`
+	AgentWorkdirs          []WorkDirEntry   `json:"agent_workdirs"`
+	AgentDefaultProvider   string           `json:"agent_default_provider"`
+	AgentThinkingEnabled   bool             `json:"agent_thinking_enabled"`
+	AgentReasoningEffort   string           `json:"agent_reasoning_effort"`
+	AgentTemperature       *float64         `json:"agent_temperature"`
+	DebugLogging           bool             `json:"debug_logging"`
+	Language               string           `json:"language"`
+	AgentVisionModel       string           `json:"agent_vision_model"`
+	AgentProxy             AgentProxyConfig `json:"agent_proxy"`
+	AgentAllowAllTools     bool             `json:"agent_allow_all_tools"`
+	AgentLSPEnabled        *bool            `json:"agent_lsp_enabled,omitempty"`
+	AgentProjectMemorySync *bool            `json:"agent_project_memory_sync,omitempty"`
+	AgentBrowserEnabled    *bool            `json:"agent_browser_enabled,omitempty"`
+	AgentBrowserHeadless   *bool            `json:"agent_browser_headless,omitempty"`
+	AgentLiveReasoning     *bool            `json:"agent_live_reasoning,omitempty"`
+	AgentModelSyncPending  bool             `json:"agent_model_sync_pending"`
 }
 
 type SaveSettingsResult struct {
