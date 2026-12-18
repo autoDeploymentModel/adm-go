@@ -1026,7 +1026,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 | `set_debug_logging` | `SettingsService.SetDebugLogging` | 运行时日志级别 |
 | `check_git_repo` | `SystemService.CheckGitRepo` | `git rev-parse` |
 | `is_directory` | `SystemService.IsDirectory` | 粘贴路径判定 |
-| `pick_workdir_folder` | `SystemService.PickWorkdirFolder` | Wails 目录对话框 |
+| `pick_workdir_folder` | `SystemService.PickWorkdirFolder` | 目录选择：Windows 为 PowerShell `FolderBrowserDialog`（脚本先设 `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`，否则中文系统按 GBK 输出导致中文目录乱码并被建出乱码目录）；macOS `osascript`；Linux `zenity`；返回前经 `cleanPickedPath` 校验（空=取消，非法 UTF-8 直接报错） |
 | `open_desktop_log_dir` | `LogService.OpenDesktopLogDir` | 打开目录 |
 | `open_server_log_dir` | `LogService.OpenServerLogDir` | 优先 health `log_file` |
 | `clear_all_logs` | `LogService.ClearAllLogs` | 截断 + 删轮转 |

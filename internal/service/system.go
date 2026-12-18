@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -143,18 +144,17 @@ func (s *SystemService) GetHwinfo(kind string) (map[string]any, error) {
 func (s *SystemService) PickWorkdirFolder() (string, error) {
 	switch runtime.GOOS {
 	case "windows":
-		script := `Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){Write-Output $d.SelectedPath}`
+		// Windows PowerShell 5.1 的 stdout 默认按控制台 OEM 代码页输出（中文系统为 GBK），
+		// Go 侧按 UTF-8 解析会得到非法字节（「新建文件夹」→ "�½��ļ���"），乱码路径被写入
+		// config.json，workspace 初始化还会在磁盘上建出同名乱码目录。输出前先切 UTF-8。
+		script := `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){Write-Output $d.SelectedPath}`
 		cmd := exec.Command("powershell", "-NoProfile", "-STA", "-Command", script)
 		platform.ConfigureHidden(cmd)
 		out, err := cmd.Output()
 		if err != nil {
 			return "", fmt.Errorf("选择目录对话框失败: %w", err)
 		}
-		path := strings.TrimSpace(string(out))
-		if path == "" {
-			return "", fmt.Errorf("用户取消了选择")
-		}
-		return path, nil
+		return cleanPickedPath(out)
 	case "darwin":
 		cmd := exec.Command("osascript", "-e", `POSIX path of (choose folder)`)
 		platform.ConfigureHidden(cmd)
@@ -162,7 +162,7 @@ func (s *SystemService) PickWorkdirFolder() (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("用户取消了选择")
 		}
-		return strings.TrimSpace(string(out)), nil
+		return cleanPickedPath(out)
 	default:
 		cmd := exec.Command("zenity", "--file-selection", "--directory")
 		platform.ConfigureHidden(cmd)
@@ -170,8 +170,22 @@ func (s *SystemService) PickWorkdirFolder() (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("用户取消了选择")
 		}
-		return strings.TrimSpace(string(out)), nil
+		return cleanPickedPath(out)
 	}
+}
+
+// cleanPickedPath 归一化并校验子进程返回的对话框路径：
+// 空输出视为取消；非 UTF-8 字节说明子进程编码与 Go 预期的 UTF-8 不一致，
+// 必须报错，避免把乱码路径写进配置或在磁盘上建出乱码目录。
+func cleanPickedPath(out []byte) (string, error) {
+	path := strings.TrimSpace(string(out))
+	if path == "" {
+		return "", fmt.Errorf("用户取消了选择")
+	}
+	if !utf8.ValidString(path) {
+		return "", fmt.Errorf("选择目录对话框返回了无效的路径编码")
+	}
+	return path, nil
 }
 
 func (s *SystemService) PickFile(title string) (string, error) {

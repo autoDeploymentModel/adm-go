@@ -40,6 +40,20 @@ func TestParseLlamaVersion(t *testing.T) {
 	}
 }
 
+func TestCleanPickedPath(t *testing.T) {
+	// 正常中文路径：去掉子进程输出尾部的 CRLF
+	if got, err := cleanPickedPath([]byte("C:\\Users\\admin\\Desktop\\新建文件夹\r\n")); err != nil || got != `C:\Users\admin\Desktop\新建文件夹` {
+		t.Fatalf("cleanPickedPath(utf8)=%q,%v", got, err)
+	}
+	// 回归：PowerShell 以 GBK 输出「新建文件夹」的字节，必须拒绝而不是当乱码路径保存
+	if _, err := cleanPickedPath([]byte{0xd0, 0xc2, 0xbd, 0xa8, 0xce, 0xc4, 0xbc, 0xfe, 0xbc, 0xd0, '\r', '\n'}); err == nil {
+		t.Fatal("cleanPickedPath(gbk) should fail")
+	}
+	if _, err := cleanPickedPath([]byte("  \r\n")); err == nil {
+		t.Fatal("cleanPickedPath(empty) should fail")
+	}
+}
+
 func TestIsDialogCancelError(t *testing.T) {
 	cases := []struct {
 		err  error

@@ -28,6 +28,9 @@ node scripts/prepare-agent-binary.mjs
 # 同步 ../src、生成 bindings、构建
 wails3 build
 
+# 打包 Windows NSIS 安装包 → bin/ADM-Go-amd64-installer.exe（user 级安装；需已安装 NSIS）
+wails3 task windows:package INSTALL_SCOPE=user
+
 # 运行
 ./bin/ADM-Go.exe
 ```
