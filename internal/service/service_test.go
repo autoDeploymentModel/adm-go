@@ -73,9 +73,11 @@ func TestIsDialogCancelError(t *testing.T) {
 
 func TestSlugifyProvider(t *testing.T) {
 	cases := map[string]string{
-		"DeepSeek Flash":  "deepseek-flash",
-		"  My Provider!!": "my-provider",
-		"":                "model",
+		"DeepSeek Flash":           "deepseekflash",
+		"DeepSeek-V4.1-Flash-1214": "deepseekv41flash1214",
+		"  My Provider!!":          "myprovider",
+		"":                         "cloud",
+		"中文模型":                     "cloud",
 	}
 	for in, want := range cases {
 		if got := slugifyProvider(in); got != want {

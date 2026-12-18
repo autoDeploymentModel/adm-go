@@ -214,23 +214,24 @@ func (s *AgentService) ExportDiagnostics(out string, includeSensitive bool, sinc
 
 // ===== 云端 Provider =====
 
+// 与 admAgent 的 providerKeyRE（^[a-z0-9]+$）及前端 slugifyProviderKey 一致：
+// 只保留 ASCII 字母数字并转小写，空结果回退为 "cloud"。
 func slugifyProvider(name string) string {
 	var b strings.Builder
-	lastDash := false
-	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z':
 			b.WriteRune(r)
-			lastDash = r == '-'
-		} else if !lastDash {
-			b.WriteRune('-')
-			lastDash = true
+		case r >= 'A' && r <= 'Z':
+			b.WriteRune(r + ('a' - 'A'))
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
 		}
 	}
-	out := strings.Trim(b.String(), "-.")
-	if out == "" {
-		return "model"
+	if b.Len() == 0 {
+		return "cloud"
 	}
-	return out
+	return b.String()
 }
 
 func (s *AgentService) ensureServer() error {
