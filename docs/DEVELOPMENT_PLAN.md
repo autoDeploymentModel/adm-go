@@ -118,7 +118,7 @@ Agent 视图内部模块（全部需要行为对齐）：
 | `agent-sse-event` | Go→前端 | `{type, data, workspace_id}` | `admAgent` SSE 原样转发；`type` 为 SSE `event:` 行，`data` 为解析后的 JSON |
 | `agent-sse-error` | Go→前端 | 无 | 当前 Rust 未实际 emit；前端保留重连监听。Wails 版可保持不发 |
 | `agent-server-ready` | Go→前端 | `{host, workspace_id}` | 服务就绪 |
-| `agent-server-died` | Go→前端 | `{}` | 自有 sidecar 实际退出，前端自愈重启 |
+| `agent-server-died` | Go→前端 | `{}` | 自有 sidecar 实际退出，或复用的共享 server 连续 3 次建连失败（`desktop.server.died evidence=transport_unreachable`），前端自愈重启 |
 | `agent-config-restored` | Go→前端 | `{ok}` 或错误 | `admAgent.json` 损坏自动恢复通知 |
 | `model-log` | Go→前端 | `{model_id?, line, source}` | llama-server / admAgent stdout/stderr |
 | `model-started` | Go→前端 | `{model_id, port}` | 本地模型或 Docker 模型启动成功 |
@@ -598,7 +598,15 @@ adm-go/
 - `run_complete.payload.payload.text` 超过 20 万字符截断并追加提示；
 - emit `agent-sse-event {type, data, workspace_id}`；
 - 断线立即重连（0ms），连接失败 3s 重试；自有子进程已退出时 emit `agent-server-died` 并停止；
+- 复用共享 server（无自有子进程）时无法靠子进程退出判死：连续 3 次建连失败判定 server 已退出（写 `desktop.server.died evidence=transport_unreachable`）并 emit `agent-server-died`（与 ADM Tauri 端同阈值），否则前端永远只能看到「admAgent server 未运行 / 加载会话失败: 连接失败，任务中断」；
 - 前端仍保留 `agent-sse-error` 监听，但 Go 版不主动发。
+
+**退出清理（`Stop("app_exit"|"tray_quit")`）**
+
+- 退出原因（`app_exit`/`tray_quit`）走优雅退出：先取消全部 SSE goroutine，再对每个会话的 `client_id` 调 `DELETE /v1/clients/{client_id}`（立即释放工作区占用），然后 `POST /v1/control {"command":"shutdown_if_idle"}`（服务端契约见 `doc/server-api.md` B.1/B.5）；
+- 自有子进程：响应 `409`（其它客户端仍持有工作区）→ 不终止子进程，写 `desktop.server.detach`，由服务端在最后一个工作区被 teardown 时自行退出；其它响应 / 请求失败 → 等子进程自行退出（最多 1.5s），超时兜底 `KillProcessTree`（写 `desktop.server.stop`）；
+- 非退出原因（`user_stop` 等主动停止 / 启动失败清理）维持强杀自有子进程语义；
+- 与 ADM Tauri 端 `agent::kill_agent_session` 对齐。
 
 **会话/驱逐**
 
@@ -1075,7 +1083,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 | --- | --- | --- |
 | `agent-sse-event` | `AgentService` SSE 转发 | `{type,data,workspace_id}`，原样 |
 | `agent-server-ready` | `StartAgentServer` | `{host,workspace_id}` |
-| `agent-server-died` | SSE 转发/子进程监控 | 仅自有 child 实际退出 |
+| `agent-server-died` | SSE 转发/子进程监控 | 自有 child 实际退出，或复用的共享 server 连续 3 次建连失败 |
 | `agent-config-restored` | 启动恢复 | `{ok}` / 错误 |
 | `model-log` | 模型/Agent/Docker 输出 | `{model_id?,line,source}` |
 | `model-started` | `StartModel` / Docker | `{model_id,port}` |

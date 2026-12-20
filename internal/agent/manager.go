@@ -403,24 +403,98 @@ func (m *Manager) stopInternal(reason string) {
 	m.childDone = nil
 	m.mu.Unlock()
 
+	clientIDs := make([]string, 0, len(sessions))
+	seen := map[string]bool{}
 	for _, s := range sessions {
 		if s.cancel != nil {
 			s.cancel()
 		}
-	}
-	if child != nil && child.Process != nil {
-		pid := child.Process.Pid
-		uptime := int64(0)
-		if !started.IsZero() {
-			uptime = time.Since(started).Milliseconds()
+		if s.ClientID != "" && !seen[s.ClientID] {
+			seen[s.ClientID] = true
+			clientIDs = append(clientIDs, s.ClientID)
 		}
+	}
+	if isExitReason(reason) {
+		m.gracefulExit(reason, child, done, started, clientIDs)
+		return
+	}
+	m.killOwnedChild(child, done, started, reason)
+}
+
+// isExitReason 区分「桌面端退出」（应用退出 / 托盘退出）与「应用内主动停止（重启 Agent
+// 服务 / 启动失败清理）」。退出时自有子进程可能是与其它桌面端共享的 server，不能直接强杀。
+func isExitReason(reason string) bool {
+	return reason == "app_exit" || reason == "tray_quit"
+}
+
+// leaveSharedServer 判定 shutdown_if_idle 的响应是否表示「仍有其它客户端持有工作区」：
+// 服务端返回 409（backend.ErrServerNotIdle）时必须保留 server 继续服务其它客户端。
+func leaveSharedServer(status int, err error) bool {
+	return err == nil && status == http.StatusConflict
+}
+
+// gracefulExit 桌面端退出收尾：先按服务端契约注销本进程的 client（立即释放全部工作区
+// 占用，doc/server-api.md B.1/B.5），再请求空闲关闭。
+//   - 409：仍有其它客户端持有工作区 → 保留自有子进程继续运行（共享 server 由服务端在
+//     最后一个工作区被 teardown 时自行退出）；
+//   - 其余情况（200 / 服务已随最后一个工作区注销自行关闭 / 探测失败 / 旧版服务端）：
+//     先等自有子进程自行退出，超时再兜底强杀，避免残留孤儿。
+func (m *Manager) gracefulExit(reason string, child *exec.Cmd, done chan struct{}, started time.Time, clientIDs []string) {
+	owned := child != nil && child.Process != nil
+	if !owned && len(clientIDs) == 0 {
+		return
+	}
+	if !m.health() {
+		// server 已不可达：无法优雅交接，兜底强杀自有子进程
+		m.killOwnedChild(child, done, started, reason)
+		return
+	}
+	for _, id := range clientIDs {
+		_, _, _ = m.request(http.MethodDelete, "/v1/clients/"+id, nil, 800*time.Millisecond)
+	}
+	status, _, err := m.request(http.MethodPost, "/v1/control", map[string]any{"command": "shutdown_if_idle"}, 1500*time.Millisecond)
+	if !owned {
+		// 共享 server（非自有）：注销与空闲关闭请求已尽力发出，没有需要终止的子进程
+		return
+	}
+	pid := child.Process.Pid
+	uptime := int64(0)
+	if !started.IsZero() {
+		uptime = time.Since(started).Milliseconds()
+	}
+	if leaveSharedServer(status, err) {
+		logging.Infof("desktop.server", "desktop.server.detach", "Leaving shared admAgent server running", map[string]any{"child_pid": pid, "reason": "other_clients", "uptime_ms": uptime})
+		return
+	}
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for time.Now().Before(deadline) {
 		select {
 		case <-done:
-			logging.Errorf("desktop.server", "desktop.server.died", "Owned admAgent server died", map[string]any{"child_pid": pid, "uptime_ms": uptime, "evidence": "child_exit"})
+			logging.Infof("desktop.server", "desktop.server.stop", "Owned admAgent server exited after idle shutdown", map[string]any{"child_pid": pid, "reason": reason, "uptime_ms": uptime})
+			return
 		default:
-			logging.Infof("desktop.server", "desktop.server.stop", "Stopping owned admAgent server", map[string]any{"child_pid": pid, "reason": reason, "uptime_ms": uptime})
-			platform.KillProcessTree(pid)
+			time.Sleep(30 * time.Millisecond)
 		}
+	}
+	m.killOwnedChild(child, done, started, reason)
+}
+
+// killOwnedChild 强杀自有子进程（已退出记 died，仍存活记 stop 后终止进程树）。
+func (m *Manager) killOwnedChild(child *exec.Cmd, done chan struct{}, started time.Time, reason string) {
+	if child == nil || child.Process == nil {
+		return
+	}
+	pid := child.Process.Pid
+	uptime := int64(0)
+	if !started.IsZero() {
+		uptime = time.Since(started).Milliseconds()
+	}
+	select {
+	case <-done:
+		logging.Errorf("desktop.server", "desktop.server.died", "Owned admAgent server died", map[string]any{"child_pid": pid, "uptime_ms": uptime, "evidence": "child_exit"})
+	default:
+		logging.Infof("desktop.server", "desktop.server.stop", "Stopping owned admAgent server", map[string]any{"child_pid": pid, "reason": reason, "uptime_ms": uptime})
+		platform.KillProcessTree(pid)
 	}
 }
 
@@ -538,8 +612,14 @@ func (m *Manager) startSSE(workspaceID, clientID string) {
 	go m.forwardSSE(ctx, workspaceID, clientID)
 }
 
+// sharedServerDeathThreshold：复用共享 server（无自有子进程）时，连续多少次 SSE 建连失败
+// 判定 server 已退出并通知前端自愈重启（与 ADM Tauri 端同阈值）。3 次 × 3s 重连间隔既能
+// 过滤服务短暂重启/抖动，又不会让 UI 长时间停在「连接失败」。
+const sharedServerDeathThreshold = 3
+
 func (m *Manager) forwardSSE(ctx context.Context, workspaceID, clientID string) {
 	path := fmt.Sprintf("/v1/workspaces/%s/events?client_id=%s", workspaceID, clientID)
+	sharedUnreachable := 0
 	for {
 		if ctx.Err() != nil {
 			return
@@ -558,10 +638,22 @@ func (m *Manager) forwardSSE(ctx context.Context, workspaceID, clientID string) 
 				emit(eventServerDied, map[string]any{})
 				return
 			}
+			// 自有子进程存活时维持原重连行为；没有自有子进程（复用的共享 server）无法靠
+			// 子进程退出判死，连续建连失败达到阈值即判定 server 已退出——否则前端永远只能
+			// 看到「admAgent server 未运行 / 连接失败」。
+			if !m.childAlive() {
+				sharedUnreachable++
+				if sharedUnreachable >= sharedServerDeathThreshold {
+					logging.Errorf("desktop.server", "desktop.server.died", "Shared admAgent server unreachable", map[string]any{"evidence": "transport_unreachable", "failures": sharedUnreachable})
+					emit(eventServerDied, map[string]any{})
+					return
+				}
+			}
 			logging.Warnf("desktop.sse", "desktop.sse.disconnect", "Desktop SSE disconnected", map[string]any{"reason": "network", "reconnect_in_ms": 3000, "ws": workspaceID})
 			time.Sleep(3 * time.Second)
 			continue
 		}
+		sharedUnreachable = 0
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			_ = resp.Body.Close()
 			time.Sleep(3 * time.Second)
