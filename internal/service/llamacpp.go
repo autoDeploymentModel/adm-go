@@ -26,7 +26,7 @@ func (u *UpdateService) llamacppDownloadURL() (string, error) {
 	case "linux":
 		return "https://adm.tuduoduo.top/llamacpp/ubuntu-vulkan.tar.gz", nil
 	case "windows":
-		// nvidia-smi 是控制台程序，不隐藏会闪出命令行窗口（检查新版本时触发）
+
 		nvCmd := exec.Command("nvidia-smi")
 		platform.ConfigureHidden(nvCmd)
 		if nvCmd.Run() == nil {
@@ -39,12 +39,20 @@ func (u *UpdateService) llamacppDownloadURL() (string, error) {
 }
 
 func (u *UpdateService) llamacppLocalVersion() string {
-	serverPath, err := config.LlamaServerPath()
+	text, err := llamaServerVersionOutput()
 	if err != nil {
 		return "未安装"
 	}
-	cmd := exec.Command(serverPath, "--version")
-	platform.ConfigureHidden(cmd)
+	if text == "" {
+		return "未知"
+	}
+	if v := parseLlamaVersion(text); v != "" {
+		return v
+	}
+	return strings.Split(text, "\n")[0]
+}
+
+func applyLlamaCppEnv(cmd *exec.Cmd) {
 	if dir, err := config.LlamaCppDir(); err == nil {
 		switch runtime.GOOS {
 		case "darwin":
@@ -53,21 +61,18 @@ func (u *UpdateService) llamacppLocalVersion() string {
 			cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+dir)
 		}
 	}
-	out, err := cmd.CombinedOutput()
+}
+
+func llamaServerVersionOutput() (string, error) {
+	serverPath, err := config.LlamaServerPath()
 	if err != nil {
-		return "未安装"
+		return "", err
 	}
-	text := strings.TrimSpace(string(out))
-	if text == "" {
-		return "未知"
-	}
-	// 原始输出形如 "version: 1.0.6 (build 1, commit c9b77c4)"，直接整行参与
-	// compareVersion 会把 "version:" 当成版本段（解析为 0），导致本地版本被误判为
-	// 落后而反复提示更新；这里只取版本号本身，与更新清单里的版本号对齐。
-	if v := parseLlamaVersion(text); v != "" {
-		return v
-	}
-	return strings.Split(text, "\n")[0]
+	cmd := exec.Command(serverPath, "--version")
+	platform.ConfigureHidden(cmd)
+	applyLlamaCppEnv(cmd)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
 }
 
 func (u *UpdateService) installLlamaCpp(url string) (err error) {
@@ -148,90 +153,9 @@ func (u *UpdateService) installLlamaCpp(url string) (err error) {
 }
 
 func downloadHTTP(client *http.Client, url, finalPath, partPath string, onProgress func(uint8)) error {
-	if st, err := os.Stat(finalPath); err == nil && st.Size() > 0 {
-		_ = os.Remove(partPath)
-		onProgress(100)
-		return nil
-	}
-	var existing int64
-	if st, err := os.Stat(partPath); err == nil {
-		existing = st.Size()
-	}
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "*/*")
-	if existing > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existing))
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("下载请求失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if existing > 0 && resp.StatusCode != http.StatusPartialContent {
-		_ = os.Remove(partPath)
-		return fmt.Errorf("续传失败 (HTTP %d), 请重新下载", resp.StatusCode)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("下载失败，HTTP 状态码: %d", resp.StatusCode)
-	}
-	var total int64
-	if existing > 0 {
-		if cr := resp.Header.Get("Content-Range"); cr != "" {
-			if i := strings.LastIndex(cr, "/"); i >= 0 {
-				fmt.Sscanf(strings.TrimSpace(cr[i+1:]), "%d", &total)
-			}
-		}
-	}
-	if total == 0 {
-		total = resp.ContentLength
-	}
-	flags := os.O_CREATE | os.O_WRONLY
-	if existing > 0 {
-		flags |= os.O_APPEND
-	} else {
-		flags |= os.O_TRUNC
-	}
-	f, err := os.OpenFile(partPath, flags, 0o644)
-	if err != nil {
-		return fmt.Errorf("创建文件失败: %w", err)
-	}
-	downloaded := existing
-	buf := make([]byte, 64*1024)
-	for {
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, err := f.Write(buf[:n]); err != nil {
-				_ = f.Close()
-				return fmt.Errorf("写入文件失败: %w", err)
-			}
-			downloaded += int64(n)
-			progress := uint8(0)
-			if total > 0 {
-				progress = uint8(float64(downloaded) / float64(total) * 100)
-				if progress > 99 {
-					progress = 99
-				}
-			}
-			onProgress(progress)
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			_ = f.Close()
-			return fmt.Errorf("下载数据读取失败: %w", readErr)
-		}
-	}
-	_ = f.Sync()
-	_ = f.Close()
-	if err := os.Rename(partPath, finalPath); err != nil {
-		return fmt.Errorf("重命名文件失败: %w", err)
-	}
-	onProgress(100)
-	return nil
+	return downloadWithResume(client, url, finalPath, partPath, func(progress uint8, _, _ uint64) {
+		onProgress(progress)
+	})
 }
 
 func extractZipFlat(archivePath, dest string) (int, error) {

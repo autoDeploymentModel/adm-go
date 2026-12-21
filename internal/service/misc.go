@@ -48,8 +48,6 @@ func NewDockerService() *DockerService {
 	return &DockerService{tasks: map[string]*DockerTask{}, cancels: map[string]*dockerCancel{}}
 }
 
-// ===== Skills =====
-
 type SkillService struct {
 	agent *agent.Manager
 }
@@ -172,23 +170,16 @@ func (s *SkillService) UninstallSkill(skillName, target string) error {
 	return uninstallSkillDir(skillName, target, s.projectWorkdir())
 }
 
-// ===== Logs =====
-
 type LogService struct{}
 
 func NewLogService() *LogService { return &LogService{} }
 
-func (l *LogService) DebugLog(line string) { logging.DebugLog(line) }
-func (l *LogService) DebugLogStructured(comp, evt, msg string, attrs, trace map[string]any) {
-	logging.DebugLogStructured(comp, evt, msg, attrs, trace)
-}
+func (l *LogService) DebugLog(line string)                   { logging.DebugLog(line) }
 func (l *LogService) DebugLogBatch(entries []map[string]any) { logging.DebugLogBatch(entries) }
 func (l *LogService) DebugLogFlush()                         { logging.Flush() }
 func (l *LogService) OpenDesktopLogDir() error               { return logging.OpenDesktopLogDir() }
 func (l *LogService) OpenServerLogDir() error                { return logging.OpenServerLogDir() }
 func (l *LogService) ClearAllLogs() error                    { return logging.ClearAllLogs() }
-
-// ===== Updates =====
 
 type UpdateService struct{}
 
@@ -440,8 +431,7 @@ func (u *UpdateService) InstallAppUpdate(path string) error {
 		}
 		cmd = exec.Command(abs)
 	}
-	// Windows 下 cmd /c start 会先开一个控制台窗口，不隐藏会在点击升级时闪一下；
-	// 与检查更新里的 nvidia-smi / llama-server 探测同样处理。
+
 	platform.ConfigureHidden(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动安装程序失败: %w", err)
@@ -502,8 +492,6 @@ func (u *UpdateService) ReinstallLlamaCpp() error {
 	return u.installLlamaCpp(url)
 }
 
-// ===== Attachments =====
-
 type AttachmentService struct{}
 
 func NewAttachmentService() *AttachmentService { return &AttachmentService{} }
@@ -554,5 +542,3 @@ func (a *AttachmentService) SaveAttachmentFile(fileName, base64Content string) (
 	}
 	return path, nil
 }
-
-var _ = sort.Strings

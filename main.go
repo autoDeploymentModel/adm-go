@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -83,9 +84,9 @@ func main() {
 	})
 
 	agentManager := agent.NewManager()
-	// 后台预热 admAgent daemon：确保 server 常驻 + 租约 + 首次导入旧 config.json
+
 	agentManager.WarmDaemon()
-	systemSvc := service.NewSystemService(agentManager)
+	systemSvc := service.NewSystemService()
 	settingsSvc := service.NewSettingsService()
 	modelSvc := service.NewModelService()
 	dockerSvc := service.NewDockerService()
@@ -98,22 +99,31 @@ func main() {
 	bridgeSvc := service.NewBridgeService(systemSvc, settingsSvc, modelSvc, dockerSvc, agentSvc, ilinkSvc, skillSvc, logSvc, updateSvc, attachmentSvc)
 
 	var mainWindow *application.WebviewWindow
+	showMainWindow := func() {
+		if mainWindow == nil {
+			return
+		}
+		if mainWindow.IsMinimised() {
+			mainWindow.UnMinimise()
+		}
+		mainWindow.Show()
+		mainWindow.Focus()
+	}
+	var shutdownOnce sync.Once
+	shutdownServices := func(reason string) {
+		shutdownOnce.Do(func() {
+			agentManager.SetExiting(true)
+			agentManager.Stop(reason)
+			modelSvc.Shutdown()
+		})
+	}
 
 	opts := application.Options{
 		Name:        config.AppName,
 		Description: "ADM desktop application",
 		Icon:        appIcon,
 		Services: []application.Service{
-			application.NewService(systemSvc),
-			application.NewService(settingsSvc),
-			application.NewService(modelSvc),
-			application.NewService(dockerSvc),
-			application.NewService(agentSvc),
 			application.NewService(ilinkSvc),
-			application.NewService(skillSvc),
-			application.NewService(logSvc),
-			application.NewService(updateSvc),
-			application.NewService(attachmentSvc),
 			application.NewService(bridgeSvc),
 		},
 		Assets: application.AssetOptions{
@@ -123,22 +133,14 @@ func main() {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: config.SingleInstance,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				if mainWindow != nil {
-					if mainWindow.IsMinimised() {
-						mainWindow.UnMinimise()
-					}
-					mainWindow.Show()
-					mainWindow.Focus()
-				}
+				showMainWindow()
 			},
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 		OnShutdown: func() {
-			agentManager.SetExiting(true)
-			agentManager.Stop("app_exit")
-			modelSvc.Shutdown()
+			shutdownServices("app_exit")
 			logging.Infof("desktop.app", "desktop.app.exit", "Desktop application exiting", map[string]any{"version": config.Version})
 			logging.Flush()
 		},
@@ -159,23 +161,10 @@ func main() {
 		URL:             "/",
 	})
 
-	showMainWindow := func() {
-		if mainWindow == nil {
-			return
-		}
-		if mainWindow.IsMinimised() {
-			mainWindow.UnMinimise()
-		}
-		mainWindow.Show()
-		mainWindow.Focus()
-	}
-
 	menu := app.Menu.New()
 	menu.Add("显示窗口").OnClick(func(*application.Context) { showMainWindow() })
 	menu.Add("退出 ADM-Go").OnClick(func(*application.Context) {
-		agentManager.SetExiting(true)
-		agentManager.Stop("tray_quit")
-		modelSvc.Shutdown()
+		shutdownServices("tray_quit")
 		app.Quit()
 	})
 	tray := app.SystemTray.New()
@@ -194,7 +183,7 @@ func main() {
 	})
 
 	mainWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		if runtime.GOOS == "darwin" || !trayAvailable(tray) {
+		if runtime.GOOS == "darwin" || tray == nil {
 			return
 		}
 		e.Cancel()
@@ -204,8 +193,4 @@ func main() {
 	if err := app.Run(); err != nil {
 		logging.Errorf("desktop.app", "desktop.app.run_failed", "Application run failed", map[string]any{"err": err.Error()})
 	}
-}
-
-func trayAvailable(t *application.SystemTray) bool {
-	return t != nil
 }

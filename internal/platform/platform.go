@@ -3,7 +3,6 @@ package platform
 import (
 	"bufio"
 	"bytes"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,7 +81,7 @@ func DetectGPUs() []GPUInfo {
 
 func detectNvidiaSMI() []GPUInfo {
 	cmd := exec.Command("nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits")
-	configureHidden(cmd)
+	ConfigureHidden(cmd)
 	raw, err := cmd.Output()
 	if err != nil {
 		return nil
@@ -111,15 +110,13 @@ func detectNvidiaSMI() []GPUInfo {
 	return out
 }
 
-// detectWindowsGPUs 以 nvidia-smi 的准确显存覆盖 CIM 结果：Win32_VideoController.AdapterRAM
-// 是 UInt32，4GB 以上会被截断（如 11GB 的 RTX 2080 Ti 报成 4GB）。
 func detectWindowsGPUs() []GPUInfo {
 	nvInfo := detectNvidiaSMI()
 	nvConsumed := make([]bool, len(nvInfo))
 
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
 		"Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + '|' + $_.AdapterRAM }")
-	configureHidden(cmd)
+	ConfigureHidden(cmd)
 	raw, err := cmd.Output()
 	if err != nil {
 		return nvInfo
@@ -165,7 +162,7 @@ func detectWindowsGPUs() []GPUInfo {
 
 func detectMacGPUs() []GPUInfo {
 	cmd := exec.Command("system_profiler", "SPDisplaysDataType")
-	configureHidden(cmd)
+	ConfigureHidden(cmd)
 	raw, err := cmd.Output()
 	if err != nil {
 		return nil
@@ -186,7 +183,7 @@ func detectMacGPUs() []GPUInfo {
 
 func detectLinuxGPUs() []GPUInfo {
 	cmd := exec.Command("sh", "-c", "lspci 2>/dev/null | grep -Ei 'vga|3d|display'")
-	configureHidden(cmd)
+	ConfigureHidden(cmd)
 	raw, err := cmd.Output()
 	if err != nil {
 		return nil
@@ -208,8 +205,6 @@ func detectLinuxGPUs() []GPUInfo {
 	return out
 }
 
-// isIntegratedGPU 名称启发式判断核显，与桌面端 Rust 实现保持一致：
-// 只在高置信度时判为集显，误把独显当核显会让模型被排除到错误的设备上。
 func isIntegratedGPU(name string) bool {
 	n := strings.ToLower(name)
 	if strings.Contains(n, "arc") || strings.Contains(n, "xe max") {
@@ -227,8 +222,6 @@ func isIntegratedGPU(name string) bool {
 	return false
 }
 
-// isVirtualDisplayDevice 识别虚拟/远程显示设备（向日葵 OrayIdDDriver、微软基本适配器、
-// Hyper-V、VMware、VBox、间接显示驱动等）：它们没有真实显存，混入显卡列表会造成误导。
 func isVirtualDisplayDevice(name string) bool {
 	n := strings.ToLower(name)
 	for _, kw := range []string{
@@ -282,7 +275,7 @@ func IsDirectory(path string) bool {
 
 func CheckGitRepo(path string) GitRepoInfo {
 	cmd := exec.Command("git", "-C", path, "rev-parse", "--is-inside-work-tree")
-	configureHidden(cmd)
+	ConfigureHidden(cmd)
 	raw, err := cmd.Output()
 	if err != nil {
 		if _, ok := err.(*exec.Error); ok {
@@ -354,19 +347,4 @@ func vulkanICDPresent() bool {
 		}
 	}
 	return false
-}
-
-func FormatBytes(bytes uint64) string {
-	const k = 1024
-	sizes := []string{"B", "KB", "MB", "GB", "TB"}
-	if bytes < k {
-		return fmt.Sprintf("%d B", bytes)
-	}
-	v := float64(bytes)
-	i := 0
-	for v >= k && i < len(sizes)-1 {
-		v /= k
-		i++
-	}
-	return fmt.Sprintf("%.1f %s", v, sizes[i])
 }

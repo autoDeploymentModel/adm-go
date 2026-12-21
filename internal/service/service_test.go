@@ -34,18 +34,18 @@ func TestParseLlamaVersion(t *testing.T) {
 			t.Fatalf("parseLlamaVersion(%q)=%q want %q", in, got, want)
 		}
 	}
-	// 修复回归：本地版本输出整行直接参与比较时会被误判为落后。
+
 	if compareVersion("1.0.6", parseLlamaVersion("version: 1.0.6 (build 1, commit c9b77c4)")) != 0 {
 		t.Fatal("local version should equal remote version 1.0.6")
 	}
 }
 
 func TestCleanPickedPath(t *testing.T) {
-	// 正常中文路径：去掉子进程输出尾部的 CRLF
+
 	if got, err := cleanPickedPath([]byte("C:\\Users\\admin\\Desktop\\新建文件夹\r\n")); err != nil || got != `C:\Users\admin\Desktop\新建文件夹` {
 		t.Fatalf("cleanPickedPath(utf8)=%q,%v", got, err)
 	}
-	// 回归：PowerShell 以 GBK 输出「新建文件夹」的字节，必须拒绝而不是当乱码路径保存
+
 	if _, err := cleanPickedPath([]byte{0xd0, 0xc2, 0xbd, 0xa8, 0xce, 0xc4, 0xbc, 0xfe, 0xbc, 0xd0, '\r', '\n'}); err == nil {
 		t.Fatal("cleanPickedPath(gbk) should fail")
 	}
@@ -98,8 +98,7 @@ func TestDownloadWithResume(t *testing.T) {
 	final := filepath.Join(dir, "file.bin")
 	part := final + ".part"
 	var last uint8
-	svc := NewModelService()
-	err := svc.downloadWithResume(srv.Client(), srv.URL, final, part, func(progress uint8, downloaded, total uint64) {
+	err := downloadWithResume(srv.Client(), srv.URL, final, part, func(progress uint8, downloaded, total uint64) {
 		last = progress
 	})
 	if err != nil {
@@ -121,5 +120,35 @@ func TestBridgeUnknownCommand(t *testing.T) {
 	b := &BridgeService{}
 	if _, err := b.Invoke("definitely_not_a_command", nil); err == nil {
 		t.Fatal("expected unknown command error")
+	}
+}
+
+func TestCloudProviderView(t *testing.T) {
+
+	item := map[string]any{
+		"key":             "deepseekv41flash1214",
+		"name":            "DeepSeek-V4.1-Flash-d",
+		"base_url":        "https://opencode.ai/zen/go/v1",
+		"api_key":         "sk-x",
+		"ctx_size":        float64(768000),
+		"model_id":        "deepseek-v4.1-flash",
+		"supports_images": true,
+		"can_reason":      true,
+	}
+	view, ok := cloudProviderView(item)
+	if !ok {
+		t.Fatal("expected provider view")
+	}
+	if view["model_id"] != "deepseek-v4.1-flash" || view["supports_images"] != true ||
+		view["can_reason"] != true || view["context_window"] != uint64(768000) {
+		t.Fatalf("unexpected view: %#v", view)
+	}
+	if _, ok := cloudProviderView(map[string]any{"key": "local"}); ok {
+		t.Fatal("local provider must be skipped")
+	}
+	fallback, ok := cloudProviderView(map[string]any{"key": "myprov", "context_window": "5000"})
+	if !ok || fallback["name"] != "myprov" || fallback["supports_images"] != false ||
+		fallback["model_id"] != "" || fallback["context_window"] != uint64(5000) {
+		t.Fatalf("unexpected fallback view: %#v", fallback)
 	}
 }

@@ -7,9 +7,7 @@ import (
 	"syscall"
 )
 
-func configureHidden(cmd *exec.Cmd) {}
-
-func ConfigureHidden(cmd *exec.Cmd) { configureHidden(cmd) }
+func ConfigureHidden(cmd *exec.Cmd) {}
 
 func KillProcessTree(pid int) {
 	if pid <= 0 {

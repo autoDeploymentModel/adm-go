@@ -15,7 +15,7 @@ func OpenURL(url string) error {
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}
-	configureHidden(cmd)
+	ConfigureHidden(cmd)
 	return cmd.Start()
 }
 
@@ -29,7 +29,7 @@ func OpenPath(path string) error {
 	default:
 		cmd = exec.Command("xdg-open", path)
 	}
-	configureHidden(cmd)
+	ConfigureHidden(cmd)
 	return cmd.Start()
 }
 
@@ -43,6 +43,6 @@ func RevealInDir(path string) error {
 	default:
 		cmd = exec.Command("xdg-open", path)
 	}
-	configureHidden(cmd)
+	ConfigureHidden(cmd)
 	return cmd.Start()
 }

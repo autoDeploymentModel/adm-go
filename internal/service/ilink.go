@@ -30,8 +30,6 @@ const (
 	ilinkChunkSize = 1800
 )
 
-// ilinkPersist mirrors the Tauri ilink_state.json so both frontends can share
-// the same data directory.
 type ilinkPersist struct {
 	Enabled    bool   `json:"enabled"`
 	BotID      string `json:"bot_id"`

@@ -185,8 +185,6 @@ func (d *DockerService) setCancelCmd(modelID string, cmd *exec.Cmd) {
 	d.mu.Unlock()
 }
 
-func (d *DockerService) avoidCancel() {}
-
 func (d *DockerService) SetupDockerModel(modelID, image string) error {
 	d.beginCancel(modelID)
 	defer d.endCancel(modelID)

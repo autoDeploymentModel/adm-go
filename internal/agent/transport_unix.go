@@ -21,7 +21,7 @@ func DefaultEndpoint() Endpoint {
 	if len(path) > 104 {
 		path = filepath.Join("/tmp", "admAgent-"+strconv.Itoa(uid)+".sock")
 	}
-	return Endpoint{Network: "unix", Address: path, Display: "unix://" + path}
+	return Endpoint{Address: path, Display: "unix://" + path}
 }
 
 func dialEndpoint(ctx context.Context, ep Endpoint) (net.Conn, error) {

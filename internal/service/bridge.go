@@ -90,8 +90,6 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 		return nil, b.logs.OpenServerLogDir()
 	case "clear_all_logs":
 		return nil, b.logs.ClearAllLogs()
-	case "export_diagnostics":
-		return b.agent.ExportDiagnostics(str(args, "out"), boolArg(args, "includeSensitive"), str(args, "since"))
 
 	case "set_debug_logging":
 		return nil, b.settings.SetDebugLogging(boolArg(args, "enabled"))
@@ -130,11 +128,6 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 			return map[string]any{"running": true, "model_id": id, "pid": nil, "port": port}, nil
 		}
 		return b.models.GetModelStatus(), nil
-	case "is_model_running":
-		if running, _, _ := b.docker.RunningStatus(); running {
-			return true, nil
-		}
-		return b.models.IsModelRunning(), nil
 	case "get_downloading_models":
 		return b.models.GetDownloadingModels(), nil
 	case "get_downloading_phases":
@@ -152,8 +145,6 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 		return nil, b.updates.DownloadAndExtractLlamaCpp(str(args, "url"))
 	case "reinstall_llamacpp":
 		return nil, b.updates.ReinstallLlamaCpp()
-	case "delete_llamacpp":
-		return nil, b.settings.DeleteLlamaCpp()
 
 	case "check_adm_agent":
 		return b.agent.CheckAdmAgent(), nil
@@ -161,12 +152,8 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 		return b.agent.GetAdmAgentVersion()
 	case "ensure_agent_server":
 		return b.agent.EnsureAgentServer()
-	case "start_agent_server":
-		return b.agent.StartAgentServer(str(args, "clientId"))
 	case "stop_agent_server":
 		return nil, b.agent.StopAgentServer()
-	case "get_agent_server_status":
-		return b.agent.GetAgentServerStatus(), nil
 	case "agent_http_request":
 		return b.agent.AgentHTTPRequest(str(args, "method"), str(args, "path"), args["body"])
 	case "agent_subscribe_events":
@@ -178,33 +165,16 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 	case "read_project_memory":
 		return b.agent.ReadProjectMemory(str(args, "workspaceId"))
 	case "update_project_memory":
-		anchors := []map[string]any{}
-		if raw, ok := args["anchors"].([]any); ok {
-			for _, item := range raw {
-				if m, ok := item.(map[string]any); ok {
-					anchors = append(anchors, m)
-				}
-			}
-		}
+		anchors := mapsArg(args, "anchors")
 		return nil, b.agent.UpdateProjectMemory(str(args, "workspaceId"), anchors)
-	case "agent_lsp_fix_targets":
-		return b.agent.AgentLspFixTargets(), nil
-	case "agent_lsp_fix":
-		return b.agent.AgentLspFix(str(args, "lspName"))
 
 	case "add_cloud_provider":
-		input := map[string]any{}
-		if v, ok := args["input"].(map[string]any); ok {
-			input = v
-		}
+		input := mapArg(args, "input")
 		return b.agent.AddCloudProvider(input)
 	case "list_cloud_providers":
 		return b.agent.ListCloudProviders()
 	case "update_cloud_provider":
-		input := map[string]any{}
-		if v, ok := args["input"].(map[string]any); ok {
-			input = v
-		}
+		input := mapArg(args, "input")
 		return b.agent.UpdateCloudProvider(str(args, "key"), input)
 	case "delete_cloud_provider":
 		return b.agent.DeleteCloudProvider(str(args, "key"))
@@ -213,16 +183,10 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 	case "list_mcp_servers":
 		return b.agent.ListMcpServers()
 	case "add_mcp_server":
-		input := map[string]any{}
-		if v, ok := args["input"].(map[string]any); ok {
-			input = v
-		}
+		input := mapArg(args, "input")
 		return b.agent.AddMcpServer(input)
 	case "update_mcp_server":
-		input := map[string]any{}
-		if v, ok := args["input"].(map[string]any); ok {
-			input = v
-		}
+		input := mapArg(args, "input")
 		return b.agent.UpdateMcpServer(str(args, "originalName"), input)
 	case "delete_mcp_server":
 		return b.agent.DeleteMcpServer(str(args, "name"))
@@ -295,18 +259,8 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 	case "agent_debug_log":
 		b.logs.DebugLog(str(args, "line"))
 		return nil, nil
-	case "agent_debug_log_structured":
-		b.logs.DebugLogStructured(str(args, "comp"), str(args, "evt"), str(args, "msg"), mapArg(args, "attrs"), mapArg(args, "trace"))
-		return nil, nil
 	case "agent_debug_log_batch":
-		entries := []map[string]any{}
-		if raw, ok := args["entries"].([]any); ok {
-			for _, item := range raw {
-				if m, ok := item.(map[string]any); ok {
-					entries = append(entries, m)
-				}
-			}
-		}
+		entries := mapsArg(args, "entries")
 		b.logs.DebugLogBatch(entries)
 		return nil, nil
 	case "agent_debug_log_flush":
@@ -334,7 +288,19 @@ func mapArg(args map[string]any, key string) map[string]any {
 	if v, ok := args[key].(map[string]any); ok {
 		return v
 	}
-	return nil
+	return map[string]any{}
+}
+
+func mapsArg(args map[string]any, key string) []map[string]any {
+	out := []map[string]any{}
+	if raw, ok := args[key].([]any); ok {
+		for _, item := range raw {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
 }
 
 func decode(v any, out any) error {

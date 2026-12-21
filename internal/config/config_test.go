@@ -6,44 +6,6 @@ import (
 	"testing"
 )
 
-func TestLoadLegacySettingsReadOnly(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("ADM_GO_DATA_DIR", dir)
-	// 无文件：返回默认且不落盘
-	got, err := LoadSettings()
-	if err != nil || got.Language != "" {
-		t.Fatalf("LoadSettings empty: %+v %v", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
-		t.Fatal("LoadSettings must not create config.json")
-	}
-	raw := []byte(`{"language":"en","agent_default_provider":"local","agent_workdirs":[{"path":"/tmp/p","is_default":true}]}`)
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err = LoadSettings()
-	if err != nil {
-		t.Fatalf("LoadSettings legacy: %v", err)
-	}
-	if got.Language != "en" || got.AgentDefaultProvider != "local" || len(got.AgentWorkdirs) != 1 || got.AgentWorkdirs[0].Path != "/tmp/p" {
-		t.Fatalf("unexpected legacy settings: %+v", got)
-	}
-}
-
-func TestNormalizeVisionModel(t *testing.T) {
-	cases := map[string]string{
-		"":                        "admAgent/adm-models",
-		"admAgent/admImage-model": "admAgent/adm-models",
-		"  admAgent/adm-models  ": "admAgent/adm-models",
-		"provider/model":          "provider/model",
-	}
-	for in, want := range cases {
-		if got := NormalizeVisionModel(in); got != want {
-			t.Fatalf("NormalizeVisionModel(%q)=%q want %q", in, got, want)
-		}
-	}
-}
-
 func TestAdmUserDataDir(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("LOCALAPPDATA", base)

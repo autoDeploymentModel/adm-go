@@ -22,21 +22,7 @@ const (
 	Error Level = "error"
 )
 
-type Entry struct {
-	TS     string         `json:"ts"`
-	TSMS   int64          `json:"ts_ms"`
-	Level  Level          `json:"lvl"`
-	Comp   string         `json:"comp"`
-	Evt    string         `json:"evt"`
-	Msg    string         `json:"msg"`
-	Origin string         `json:"origin"`
-	Trace  map[string]any `json:"trace,omitempty"`
-	Attrs  map[string]any `json:"-"`
-}
-
 const (
-	// logFileMaxBytes mirrors the Tauri desktop writer and the logging
-	// contract: 20 MB active file plus a fixed number of rotated backups.
 	logFileMaxBytes = 20 * 1024 * 1024
 	logMaxBackups   = 3
 )
@@ -76,8 +62,7 @@ func InitAt(path string) error {
 		return err
 	}
 	defaultLogger = l
-	// 调试日志开关由 daemon ensure 后从 GET /v1/settings 读取（不再读 config.json）；
-	// 启动先按默认关。
+
 	return nil
 }
 
@@ -89,7 +74,6 @@ func newLogger(path string, maxBytes int64) (*Logger, error) {
 	return l, nil
 }
 
-// newBootID generates the schema-required uuid for this process' log boot.
 func newBootID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -128,12 +112,6 @@ func (l *Logger) open() error {
 	return nil
 }
 
-// rotateLocked closes the active file, shifts path->.1/.1->.2/... keeping
-// logMaxBackups backups and opens a fresh active file. The caller must hold
-// l.mu (or be the sole owner during open). Rotation runs on every write that
-// crosses the threshold: the previous implementation only checked at process
-// start, so a long-running desktop process grew adm-desktop.jsonl without
-// bound (observed 22 MB+ and still growing).
 func (l *Logger) rotateLocked() {
 	if l.file != nil {
 		_ = l.file.Close()
@@ -167,10 +145,6 @@ func (l *Logger) SetDebugEnabled(enabled bool) {
 	l.mu.Unlock()
 }
 
-// ensureOpen makes sure the active log file is open. A runtime rotation can
-// fail after closing the old handle (disk full, permissions, antivirus); the
-// logger retries on the next write instead of silently dropping every later
-// entry. Caller must hold l.mu.
 func (l *Logger) ensureOpen() bool {
 	if l.file != nil {
 		return true
@@ -216,8 +190,7 @@ func (l *Logger) emit(level Level, comp, evt, msg string, attrs, trace map[strin
 			entry[k] = v
 		}
 	}
-	// UI batches carry origin=ui (and doc, which DebugLogBatch forwards);
-	// preserve the sender's origin instead of the hard-coded desktop default.
+
 	if o, ok := attrs["origin"].(string); ok && o != "" {
 		entry["origin"] = o
 	}
@@ -281,21 +254,8 @@ func SetDebugEnabled(enabled bool) {
 	}
 }
 
-func DebugEnabled() bool {
-	if defaultLogger == nil {
-		return false
-	}
-	defaultLogger.mu.Lock()
-	defer defaultLogger.mu.Unlock()
-	return defaultLogger.debugEnabled
-}
-
 func DebugLog(line string) {
 	Emit(Info, "ui", "raw.line", line, map[string]any{"origin": "ui"}, nil)
-}
-
-func DebugLogStructured(comp, evt, msg string, attrs map[string]any, trace map[string]any) {
-	Emit(Info, comp, evt, msg, attrs, trace)
 }
 
 func DebugLogBatch(entries []map[string]any) {
@@ -308,9 +268,7 @@ func DebugLogBatch(entries []map[string]any) {
 		evt := fmt.Sprint(e["evt"])
 		msg := fmt.Sprint(e["msg"])
 		attrs := map[string]any{}
-		// JS logger (src/views/agent/log.js) sends nested attrs/trace plus
-		// origin/doc/ui_seq at the top level. Flatten them into the schema v1
-		// event instead of nesting an "attrs" object inside attrs.
+
 		if m, ok := e["attrs"].(map[string]any); ok {
 			for k, v := range m {
 				attrs[k] = v

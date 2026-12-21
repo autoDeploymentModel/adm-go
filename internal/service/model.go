@@ -94,12 +94,6 @@ func NewModelService() *ModelService {
 	return &ModelService{downloads: map[string]uint8{}, phases: map[string]string{}}
 }
 
-func (s *ModelService) SetExiting(v bool) {
-	s.mu.Lock()
-	s.exiting = v
-	s.mu.Unlock()
-}
-
 func (s *ModelService) Shutdown() {
 	s.mu.Lock()
 	pid := s.runningPID
@@ -302,7 +296,7 @@ func (s *ModelService) DownloadModel(modelID, modelURL string, modelMmproj *stri
 	finalPath := filepath.Join(modelDir, filename)
 	partPath := finalPath + ".part"
 	client := &http.Client{}
-	if err := s.downloadWithResume(client, modelURL, finalPath, partPath, func(progress uint8, downloaded, total uint64) {
+	if err := downloadWithResume(client, modelURL, finalPath, partPath, func(progress uint8, downloaded, total uint64) {
 		s.mu.Lock()
 		s.downloads[modelID] = progress
 		s.mu.Unlock()
@@ -321,7 +315,7 @@ func (s *ModelService) DownloadModel(modelID, modelURL string, modelMmproj *stri
 		mmFinal := filepath.Join(modelDir, mmName)
 		mmPart := mmFinal + ".part"
 		emitEvent("download-progress", map[string]any{"model_id": modelID, "progress": 0, "downloaded": 0, "total": 0, "type": "mmproj"})
-		if err := s.downloadWithResume(client, url, mmFinal, mmPart, func(progress uint8, downloaded, total uint64) {
+		if err := downloadWithResume(client, url, mmFinal, mmPart, func(progress uint8, downloaded, total uint64) {
 			emitEvent("download-progress", map[string]any{"model_id": modelID, "progress": progress, "downloaded": downloaded, "total": total, "type": "mmproj"})
 		}); err != nil {
 			return err
@@ -331,7 +325,7 @@ func (s *ModelService) DownloadModel(modelID, modelURL string, modelMmproj *stri
 	return nil
 }
 
-func (s *ModelService) downloadWithResume(client *http.Client, url, finalPath, partPath string, onProgress func(uint8, uint64, uint64)) error {
+func downloadWithResume(client *http.Client, url, finalPath, partPath string, onProgress func(uint8, uint64, uint64)) error {
 	if st, err := os.Stat(finalPath); err == nil && st.Size() > 0 {
 		_ = os.Remove(partPath)
 		onProgress(100, uint64(st.Size()), uint64(st.Size()))
@@ -524,13 +518,8 @@ func (s *ModelService) StartModel(modelID string, params config.LaunchParams, su
 	platform.ConfigureHidden(cmd)
 	if dir, err := config.LlamaCppDir(); err == nil {
 		cmd.Dir = dir
-		switch runtime.GOOS {
-		case "darwin":
-			cmd.Env = append(os.Environ(), "DYLD_LIBRARY_PATH="+dir)
-		case "linux":
-			cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+dir)
-		}
 	}
+	applyLlamaCppEnv(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

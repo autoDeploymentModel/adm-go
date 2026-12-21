@@ -645,11 +645,12 @@ adm-go/
 ### 5.7 云端模型 / MCP / LSP / 项目记忆
 
 - **云端 Provider**：全部走 `admAgent` `/v1/config/providers/*`；字段：
-  - `name`、`base_url`、`api_key`、`model_id`（严格保留大小写）、`ctx_size`、`supports_images`、`can_reason`（恒 true）、`reasoning_levels`、`default_reasoning_effort`;
+  - `PUT /v1/config/providers/{key}` 请求体：`name`、`base_url`、`api_key`、`model_id`（严格保留大小写）、`ctx_size`、`supports_images`、`can_reason`（恒 true）；服务端落到 `models[0]` 并写 `reasoning_levels`、`default_reasoning_effort`;
+  - `GET /v1/config/providers` 返回的是**扁平** `ProviderView` 数组（`key/name/base_url/api_key/ctx_size/model_id/supports_images/can_reason`），`ListCloudProviders` 必须直接取顶层字段（与 Rust `list_cloud_providers` 对齐）；不要按 `admAgent.json` 原始结构去读 `models[0]`，否则会出现 model_id 为空、多模态勾选回填为未勾选；
   - `probe_models_endpoint`：`{base}/models`，Bearer key（有 key 时），10s 超时，解析 `data[].id` 或直接数组；返回 ID 列表；
   - 同一 `base|key` 去重由前端做，Go 只发请求。
 - **MCP**：`list/add/update/delete_mcp_server` 走 `/v1/config/mcp`；字段 `name/type/command/args/env/url/headers/timeout/disabled`；保存后提示重启 Agent。
-- **LSP**：前端已改为服务端状态驱动；保留 `agent_lsp_fix` / `agent_lsp_fix_targets` 命令以兼容旧前端，但主要路径是 `POST /v1/lsp/fix` + 轮询 `/v1/lsp/jobs/{id}`（通过 `agent_http_request`）。
+- **LSP**：前端已改为服务端状态驱动；`agent_lsp_fix` / `agent_lsp_fix_targets` 已删除，统一走 `POST /v1/lsp/fix` + 轮询 `/v1/lsp/jobs/{id}`（通过 `agent_http_request`）。
 - **LSP 开关**：`agent_lsp_enabled` 存 `config.json`，通过 `/v1/config/desktop` 的 `options.auto_lsp` 同步；`None` 视为开启（与 ADM 同步）。
 - **项目记忆**：
   - 读：先 `GET /v1/workspaces/{id}` 取 `data_dir`，再读 `project_memory.json`；不存在/非法返回 `[]`；
@@ -1033,7 +1034,6 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 | `reinstall_llamacpp` | `UpdateService.ReinstallLlamaCpp` | 删目录再安装 |
 | `download_app_update` | `UpdateService.DownloadAppUpdate` | 断点续传 + 进度 |
 | `install_app_update` | `UpdateService.InstallAppUpdate` | NSIS/DMG/deb |
-| `delete_llamacpp` | `SettingsService.DeleteLlamaCpp` | 设置页删除 |
 | `load_settings` | `SettingsService.LoadSettings` | `config.json` |
 | `save_settings` | `SettingsService.SaveSettings` | 写盘 + 按需 PATCH；`args.settings` 缺失直接报错（解码成零值整份写盘会清空 `agent_workdirs` 等工作目录配置） |
 | `set_debug_logging` | `SettingsService.SetDebugLogging` | 运行时日志级别 |
@@ -1043,11 +1043,10 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 | `open_desktop_log_dir` | `LogService.OpenDesktopLogDir` | 打开目录 |
 | `open_server_log_dir` | `LogService.OpenServerLogDir` | 优先 health `log_file` |
 | `clear_all_logs` | `LogService.ClearAllLogs` | 截断 + 删轮转 |
-| `export_diagnostics` | `LogService.ExportDiagnostics` | `admAgent diagnose` |
 
 ### A.2 模型（`ModelService`）
 
-`scan_local_models`、`scan_part_files`、`fetch_model_list`、`get_cached_model_list`、`download_model`、`start_model`、`stop_model`、`get_model_status`、`is_model_running`、`delete_local_model`、`get_downloading_models`、`get_downloading_phases`。
+`scan_local_models`、`scan_part_files`、`fetch_model_list`、`get_cached_model_list`、`download_model`、`start_model`、`stop_model`、`get_model_status`、`delete_local_model`、`get_downloading_models`、`get_downloading_phases`。
 
 ### A.3 Docker（`DockerService`）
 
@@ -1055,7 +1054,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 
 ### A.4 Agent（`AgentService`）
 
-`get_agent_workdir`、`set_agent_workdir`、`get_workdirs`、`add_workdir`、`remove_workdir`、`set_default_workdir`、`validate_workdirs`、`create_workspace`、`switch_workspace`、`start_agent_server`、`stop_agent_server`、`get_agent_server_status`、`agent_http_request`、`agent_subscribe_events`、`check_adm_agent`、`get_adm_agent_version`、`set_agent_model_sync_pending`、`adopt_agent_model_settings`、`read_project_memory`、`update_project_memory`、`agent_lsp_fix`、`agent_lsp_fix_targets`。
+`get_agent_workdir`、`set_agent_workdir`、`get_workdirs`、`add_workdir`、`remove_workdir`、`set_default_workdir`、`validate_workdirs`、`create_workspace`、`switch_workspace`、`stop_agent_server`、`agent_http_request`、`agent_subscribe_events`、`check_adm_agent`、`get_adm_agent_version`、`read_project_memory`、`update_project_memory`。
 
 ### A.5 云端 / MCP（`CloudProviderService` / `McpService`）
 
@@ -1075,7 +1074,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 
 ### A.9 日志（`LogService`）
 
-`agent_debug_log`、`agent_debug_log_structured`、`agent_debug_log_batch`、`agent_debug_log_flush`。
+`agent_debug_log`、`agent_debug_log_batch`、`agent_debug_log_flush`。
 
 ---
 
@@ -1084,7 +1083,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 | 旧事件 | 新发送点 | 备注 |
 | --- | --- | --- |
 | `agent-sse-event` | `AgentService` SSE 转发 | `{type,data,workspace_id}`，原样 |
-| `agent-server-ready` | `StartAgentServer` | `{host,workspace_id}` |
+| `agent-server-ready` | `Manager.Start` | `{host,workspace_id}` |
 | `agent-server-died` | SSE 转发/子进程监控 | 自有 child 实际退出，或复用的共享 server 连续 3 次建连失败 |
 | `agent-config-restored` | 启动恢复 | `{ok}` / 错误 |
 | `model-log` | 模型/Agent/Docker 输出 | `{model_id?,line,source}` |
@@ -1224,7 +1223,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 - **M2 Agent（部分）**
   - sidecar 启动/复用/健康检查、配置迁移/恢复、HTTP 代理（200/202/204/4xx）、SSE 转发、workspace 创建/切换/空闲驱逐、项目记忆读写、`agent-sse-event` 事件。
 - **Docker 模型**
-  - `setup_docker_model` / `start_docker_model` / `stop_docker_model` / `cancel_docker_task` / `prune_docker_containers` / `sync_docker_container` / `delete_docker_image` 全链路；容器名 `adm-<modelId>`，图片端口 `64646→8188`、TTS `50000→50000`，`--gpus all` 与 comfyui/cosyvoice 目录挂载；运行态并入 `get_model_status` / `is_model_running`。
+  - `setup_docker_model` / `start_docker_model` / `stop_docker_model` / `cancel_docker_task` / `prune_docker_containers` / `sync_docker_container` / `delete_docker_image` 全链路；容器名 `adm-<modelId>`，图片端口 `64646→8188`、TTS `50000→50000`，`--gpus all` 与 comfyui/cosyvoice 目录挂载；运行态由 `get_model_status` 提供（`is_model_running` 已删除）。
 - **微信 iLink（扫码前链路）**
   - `internal/service/ilink.go`：SDK 登录/二维码（PNG data URL）/配对码等待/桥接长轮询/owner 白名单/跟随/解绑/SSE `run_complete` 回投/1800 字符分片/自动恢复；
   - 凭据与状态文件：`wechatbot_credentials.json`、`ilink_state.json`；

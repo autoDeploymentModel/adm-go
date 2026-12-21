@@ -8,7 +8,6 @@ import (
 )
 
 type Endpoint struct {
-	Network string
 	Address string
 	Display string
 }

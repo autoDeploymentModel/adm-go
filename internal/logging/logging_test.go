@@ -56,8 +56,7 @@ func TestLoggerRotatesWhileRunning(t *testing.T) {
 	if st, err := os.Stat(path); err != nil || st.Size() == 0 {
 		t.Fatalf("active log file missing or empty after rotation: %v", err)
 	}
-	// The writer rotates before a write that would cross the threshold, so the
-	// active file may exceed it by at most one line.
+
 	if st, err := os.Stat(path); err == nil && st.Size() > 1024+512 {
 		t.Fatalf("active log file not rotated: size=%d", st.Size())
 	}
@@ -137,9 +136,6 @@ func TestLoggerSchemaFields(t *testing.T) {
 	}
 }
 
-// A runtime rotation that closes the old handle but fails to open the fresh
-// active file must not silence the logger for the rest of the process: the
-// next write reopens the file instead of dropping every entry.
 func TestLoggerReopensAfterFailedRuntimeRotation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "adm-desktop.jsonl")

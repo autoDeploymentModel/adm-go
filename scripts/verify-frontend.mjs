@@ -25,8 +25,8 @@ function hash(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
-// 上游 src/ 每个文件都必须在镜像里且哈希一致：sync-frontend 漏登记顶层新文件
-// （如 settings.js）时这里直接判漂移，而不是只校验镜像内部 manifest。
+
+
 function walkUpstream(dir, base) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.startsWith(".")) continue;

@@ -13,8 +13,8 @@ const upstreamSrc = process.env.ADM_GO_UPSTREAM_SRC
 const dest = path.join(root, "frontend", "dist");
 const overlay = path.join(root, "web");
 
-// 自动镜像 src/ 顶层全部条目（新增顶层模块如 settings.js 无需手动登记）；
-// 隐藏文件不镜像。
+
+
 const entries = fs.existsSync(upstreamSrc)
   ? fs
       .readdirSync(upstreamSrc, { withFileTypes: true })
@@ -63,7 +63,6 @@ for (const entry of entries) {
 
 fs.mkdirSync(dest, { recursive: true });
 for (const entry of fs.readdirSync(overlay, { withFileTypes: true })) {
-  if (entry.name === "index-inject.html") continue;
   const s = path.join(overlay, entry.name);
   const d = path.join(dest, entry.name);
   if (entry.isDirectory()) copyDir(s, d);

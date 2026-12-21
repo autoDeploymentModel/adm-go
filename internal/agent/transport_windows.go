@@ -6,7 +6,6 @@ import (
 	"context"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/Microsoft/go-winio"
@@ -28,11 +27,9 @@ func currentUserSID() string {
 
 func DefaultEndpoint() Endpoint {
 	addr := `\\.\pipe\admAgent-` + currentUserSID() + `.sock`
-	return Endpoint{Network: "pipe", Address: addr, Display: "npipe://" + addr}
+	return Endpoint{Address: addr, Display: "npipe://" + addr}
 }
 
 func dialEndpoint(ctx context.Context, ep Endpoint) (net.Conn, error) {
 	return winio.DialPipeContext(ctx, ep.Address)
 }
-
-var _ = filepath.Join

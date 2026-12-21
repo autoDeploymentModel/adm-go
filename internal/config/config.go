@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,17 +15,10 @@ const (
 	ProductName     = "ADM-Go"
 	SingleInstance  = "com.adm.admgo"
 	DefaultPort     = 5678
-	DefaultCtxSize  = 25600
 	MaxAttachmentMB = 20
 )
 
-// Version is populated from the root version.go at startup.
 var Version string
-
-type AgentProxyConfig struct {
-	Enabled bool   `json:"enabled"`
-	URL     string `json:"url"`
-}
 
 type LaunchParams struct {
 	CtxSize           *int     `json:"ctx_size"`
@@ -45,36 +37,6 @@ type LaunchParams struct {
 type WorkDirEntry struct {
 	Path      string `json:"path"`
 	IsDefault bool   `json:"is_default"`
-}
-
-type Settings struct {
-	LaunchParams           LaunchParams     `json:"launch_params"`
-	AgentWorkdir           string           `json:"agent_workdir"`
-	AgentWorkdirs          []WorkDirEntry   `json:"agent_workdirs"`
-	AgentDefaultProvider   string           `json:"agent_default_provider"`
-	AgentThinkingEnabled   bool             `json:"agent_thinking_enabled"`
-	AgentReasoningEffort   string           `json:"agent_reasoning_effort"`
-	AgentTemperature       *float64         `json:"agent_temperature"`
-	DebugLogging           bool             `json:"debug_logging"`
-	Language               string           `json:"language"`
-	AgentVisionModel       string           `json:"agent_vision_model"`
-	AgentProxy             AgentProxyConfig `json:"agent_proxy"`
-	AgentAllowAllTools     bool             `json:"agent_allow_all_tools"`
-	AgentLSPEnabled        *bool            `json:"agent_lsp_enabled,omitempty"`
-	AgentProjectMemorySync *bool            `json:"agent_project_memory_sync,omitempty"`
-	AgentBrowserEnabled    *bool            `json:"agent_browser_enabled,omitempty"`
-	AgentBrowserHeadless   *bool            `json:"agent_browser_headless,omitempty"`
-	AgentLiveReasoning     *bool            `json:"agent_live_reasoning,omitempty"`
-	AgentModelSyncPending  bool             `json:"agent_model_sync_pending"`
-}
-
-func DefaultSettings() Settings {
-	return Settings{
-		LaunchParams:         LaunchParams{},
-		AgentWorkdirs:        []WorkDirEntry{},
-		AgentThinkingEnabled: true,
-		AgentProxy:           AgentProxyConfig{},
-	}
 }
 
 func exeDir() (string, error) {
@@ -102,15 +64,11 @@ func localAppDataDir() (string, error) {
 	return "", errors.New("无法确定本地应用数据目录（LOCALAPPDATA）")
 }
 
-// 安装目录可写性探测结果缓存：exe 所在目录在进程生命周期内不会变化。
 var (
 	installDirWritableOnce sync.Once
 	installDirWritable     bool
 )
 
-// canWriteInstallDir 通过创建临时文件判断 exe 所在目录能否写入。
-// 机器级安装（Program Files）与 MSIX 只读包下不可写，运行时数据必须换到用户目录，
-// 否则 config.json / models / llamacpp 全部创建失败（llama.cpp 下载会直接报错）。
 func canWriteInstallDir(exe string) bool {
 	installDirWritableOnce.Do(func() {
 		f, err := os.CreateTemp(exe, ".adm-go-write-*")
@@ -125,8 +83,6 @@ func canWriteInstallDir(exe string) bool {
 	return installDirWritable
 }
 
-// admUserDataDir 返回 Windows 本地应用数据目录下的 ADM-Go 数据根（%LOCALAPPDATA%\ADM-Go）。
-// 安装目录不可写时（机器级安装 / MSIX）运行时数据落到这里。
 func admUserDataDir() (string, error) {
 	base, err := localAppDataDir()
 	if err != nil {
@@ -139,8 +95,6 @@ func admUserDataDir() (string, error) {
 	return dir, nil
 }
 
-// windowsRootDir 选择 Windows 运行时数据根目录：exe 目录可写时沿用便携/开发布局，
-// 不可写时回退 ADM-Go 用户数据目录。
 func windowsRootDir() (string, error) {
 	exe, err := exeDir()
 	if err != nil {
@@ -202,8 +156,7 @@ func BaseDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// 只读安装目录（Program Files 机器级安装 / MSIX）：模型与 llama.cpp 必须放到可写的
-	// 用户目录（%LOCALAPPDATA%\ADM-Go），否则下载或解压会因 Access is denied 失败
+
 	if !canWriteInstallDir(exe) {
 		return admUserDataDir()
 	}
@@ -412,36 +365,4 @@ func AgentProcessCwd() (string, error) {
 		return exeDir()
 	}
 	return DataDir()
-}
-
-func NormalizeVisionModel(value string) string {
-	switch strings.TrimSpace(value) {
-	case "", "admAgent/admImage-model":
-		return "admAgent/adm-models"
-	default:
-		return strings.TrimSpace(value)
-	}
-}
-
-func LoadSettings() (Settings, error) {
-	path, err := ConfigPath()
-	if err != nil {
-		return DefaultSettings(), err
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return DefaultSettings(), nil
-		}
-		return DefaultSettings(), err
-	}
-	settings := DefaultSettings()
-	if err := json.Unmarshal(raw, &settings); err != nil {
-		return DefaultSettings(), err
-	}
-	settings.AgentVisionModel = NormalizeVisionModel(settings.AgentVisionModel)
-	if settings.AgentWorkdirs == nil {
-		settings.AgentWorkdirs = []WorkDirEntry{}
-	}
-	return settings, nil
 }

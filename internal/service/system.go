@@ -2,7 +2,6 @@ package service
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -10,17 +9,14 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"admgo/internal/agent"
 	"admgo/internal/config"
 	"admgo/internal/platform"
 )
 
-type SystemService struct {
-	agent *agent.Manager
-}
+type SystemService struct{}
 
-func NewSystemService(m *agent.Manager) *SystemService {
-	return &SystemService{agent: m}
+func NewSystemService() *SystemService {
+	return &SystemService{}
 }
 
 func (s *SystemService) GetSystemInfo() (platform.SystemInfo, error) {
@@ -51,25 +47,13 @@ func (s *SystemService) GetDesktopRuntimeVersion() string {
 }
 
 func (s *SystemService) GetLlamaCppVersion() (string, error) {
-	serverPath, err := config.LlamaServerPath()
-	if err != nil {
+	if _, err := config.LlamaServerPath(); err != nil {
 		return "", err
 	}
 	if runtime.GOOS == "windows" && !platform.CheckVCRedist() {
 		return "", fmt.Errorf("系统缺少 Visual C++ 运行库（VCRUNTIME140_1.dll），无法读取 llama-server 版本。请先安装 VC++ 2015-2022 运行库后重试。")
 	}
-	cmd := exec.Command(serverPath, "--version")
-	platform.ConfigureHidden(cmd)
-	if dir, err := config.LlamaCppDir(); err == nil {
-		switch runtime.GOOS {
-		case "darwin":
-			cmd.Env = append(os.Environ(), "DYLD_LIBRARY_PATH="+dir)
-		case "linux":
-			cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+dir)
-		}
-	}
-	out, err := cmd.CombinedOutput()
-	text := strings.TrimSpace(string(out))
+	text, err := llamaServerVersionOutput()
 	if err != nil && text == "" {
 		return "", fmt.Errorf("执行 llama-server --version 失败: %w", err)
 	}
@@ -144,9 +128,7 @@ func (s *SystemService) GetHwinfo(kind string) (map[string]any, error) {
 func (s *SystemService) PickWorkdirFolder() (string, error) {
 	switch runtime.GOOS {
 	case "windows":
-		// Windows PowerShell 5.1 的 stdout 默认按控制台 OEM 代码页输出（中文系统为 GBK），
-		// Go 侧按 UTF-8 解析会得到非法字节（「新建文件夹」→ "�½��ļ���"），乱码路径被写入
-		// config.json，workspace 初始化还会在磁盘上建出同名乱码目录。输出前先切 UTF-8。
+
 		script := `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){Write-Output $d.SelectedPath}`
 		cmd := exec.Command("powershell", "-NoProfile", "-STA", "-Command", script)
 		platform.ConfigureHidden(cmd)
@@ -174,9 +156,6 @@ func (s *SystemService) PickWorkdirFolder() (string, error) {
 	}
 }
 
-// cleanPickedPath 归一化并校验子进程返回的对话框路径：
-// 空输出视为取消；非 UTF-8 字节说明子进程编码与 Go 预期的 UTF-8 不一致，
-// 必须报错，避免把乱码路径写进配置或在磁盘上建出乱码目录。
 func cleanPickedPath(out []byte) (string, error) {
 	path := strings.TrimSpace(string(out))
 	if path == "" {
@@ -199,9 +178,7 @@ func (s *SystemService) PickFile(title string) (string, error) {
 	}
 	path, err := dialog.PromptForSingleSelection()
 	if err != nil {
-		// Wails 在用户取消时返回 "cancelled by user" 错误，而 Tauri 版对话框取消只返回
-		// 空值。这里统一归一化为「空路径 + 无错误」，前端按用户取消静默结束，不再弹
-		// "打开文件选择器失败" 的误报。
+
 		if isDialogCancelError(err) {
 			return "", nil
 		}

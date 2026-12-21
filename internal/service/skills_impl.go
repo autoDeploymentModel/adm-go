@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
 )
 
 const maxSkillZipBytes = 50 * 1024 * 1024

@@ -20,10 +20,6 @@ func NewAgentService(m *agent.Manager) *AgentService {
 	return &AgentService{agent: m}
 }
 
-func (s *AgentService) StartAgentServer(clientID string) (agent.Info, error) {
-	return s.agent.Start(clientID)
-}
-
 func (s *AgentService) CreateWorkspace(path, clientID string) (agent.Info, error) {
 	return s.agent.CreateWorkspace(path, clientID)
 }
@@ -35,10 +31,6 @@ func (s *AgentService) SwitchWorkspace(workspaceID string) error {
 func (s *AgentService) StopAgentServer() error {
 	s.agent.Stop("user_stop")
 	return nil
-}
-
-func (s *AgentService) GetAgentServerStatus() agent.Status {
-	return s.agent.Status()
 }
 
 func (s *AgentService) AgentHTTPRequest(method, path string, body any) (any, error) {
@@ -57,7 +49,6 @@ func (s *AgentService) GetAdmAgentVersion() (*string, error) {
 	return s.agent.Version()
 }
 
-// EnsureAgentServer 确保 daemon 常驻 + 租约，返回 {host, client_id}（不建 workspace）。
 func (s *AgentService) EnsureAgentServer() (map[string]any, error) {
 	return s.agent.EnsureAgentServer()
 }
@@ -147,22 +138,6 @@ func (s *AgentService) workspaceDataDir(workspaceID string) (string, error) {
 	return dir, nil
 }
 
-func (s *AgentService) AgentLspFixTargets() []any {
-	return []any{}
-}
-
-func (s *AgentService) AgentLspFix(lspName string) (string, error) {
-	return "", fmt.Errorf("LSP 修复请通过服务端 /v1/lsp/fix 执行")
-}
-
-func (s *AgentService) ExportDiagnostics(out string, includeSensitive bool, since string) (string, error) {
-	return "", fmt.Errorf("诊断导出尚未移植")
-}
-
-// ===== 云端 Provider =====
-
-// 与 admAgent 的 providerKeyRE（^[a-z0-9]+$）及前端 slugifyProviderKey 一致：
-// 只保留 ASCII 字母数字并转小写，空结果回退为 "cloud"。
 func slugifyProvider(name string) string {
 	var b strings.Builder
 	for _, r := range name {
@@ -191,28 +166,40 @@ func (s *AgentService) AddCloudProvider(input map[string]any) (map[string]any, e
 	}
 	name, _ := input["name"].(string)
 	key := slugifyProvider(name)
-	modelID, _ := input["model_id"].(string)
-	modelID = strings.TrimSpace(modelID)
-	if modelID == "" {
-		return nil, fmt.Errorf("模型ID不能为空")
-	}
-	body := map[string]any{
-		"name":            input["name"],
-		"base_url":        input["base_url"],
-		"api_key":         input["api_key"],
-		"model_id":        modelID,
-		"ctx_size":        input["context_window"],
-		"supports_images": input["supports_images"],
-		"can_reason":      input["can_reason"],
-	}
-	status, raw, err := s.agentHTTPStatus(http.MethodPut, "/v1/config/providers/"+key, body)
-	if err != nil {
+	if err := s.putCloudProvider(key, input); err != nil {
 		return nil, err
 	}
-	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("HTTP %d %s", status, string(raw))
-	}
 	return map[string]any{"key": key, "success": true}, nil
+}
+
+func cloudProviderView(item map[string]any) (map[string]any, bool) {
+	key, _ := item["key"].(string)
+	if key == "" || key == "local" {
+		return nil, false
+	}
+	name, _ := item["name"].(string)
+	if name == "" {
+		name = key
+	}
+	baseURL, _ := item["base_url"].(string)
+	apiKey, _ := item["api_key"].(string)
+	ctxSize := numberValue(item["ctx_size"])
+	if ctxSize == 0 {
+		ctxSize = numberValue(item["context_window"])
+	}
+	modelID, _ := item["model_id"].(string)
+	supportsImages, _ := item["supports_images"].(bool)
+	canReason, _ := item["can_reason"].(bool)
+	return map[string]any{
+		"key":             key,
+		"name":            name,
+		"base_url":        baseURL,
+		"api_key":         apiKey,
+		"context_window":  ctxSize,
+		"model_id":        modelID,
+		"supports_images": supportsImages,
+		"can_reason":      canReason,
+	}, true
 }
 
 func (s *AgentService) ListCloudProviders() ([]map[string]any, error) {
@@ -225,35 +212,9 @@ func (s *AgentService) ListCloudProviders() ([]map[string]any, error) {
 	}
 	out := make([]map[string]any, 0, len(list))
 	for _, item := range list {
-		key, _ := item["key"].(string)
-		if key == "" || key == "local" {
-			continue
+		if view, ok := cloudProviderView(item); ok {
+			out = append(out, view)
 		}
-		name, _ := item["name"].(string)
-		baseURL, _ := item["base_url"].(string)
-		apiKey, _ := item["api_key"].(string)
-		ctxSize := numberValue(item["ctx_size"])
-		modelID := ""
-		supportsImages := false
-		canReason := false
-		if models, ok := item["models"].([]any); ok && len(models) > 0 {
-			if m, ok := models[0].(map[string]any); ok {
-				modelID, _ = m["id"].(string)
-				ctxSize = numberValue(m["ctx_size"])
-				supportsImages, _ = m["supports_images"].(bool)
-				canReason, _ = m["can_reason"].(bool)
-			}
-		}
-		out = append(out, map[string]any{
-			"key":             key,
-			"name":            name,
-			"base_url":        baseURL,
-			"api_key":         apiKey,
-			"context_window":  ctxSize,
-			"model_id":        modelID,
-			"supports_images": supportsImages,
-			"can_reason":      canReason,
-		})
 	}
 	return out, nil
 }
@@ -262,10 +223,17 @@ func (s *AgentService) UpdateCloudProvider(key string, input map[string]any) (ma
 	if err := s.ensureServer(); err != nil {
 		return nil, err
 	}
+	if err := s.putCloudProvider(key, input); err != nil {
+		return nil, err
+	}
+	return map[string]any{"key": key, "success": true}, nil
+}
+
+func (s *AgentService) putCloudProvider(key string, input map[string]any) error {
 	modelID, _ := input["model_id"].(string)
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
-		return nil, fmt.Errorf("模型ID不能为空")
+		return fmt.Errorf("模型ID不能为空")
 	}
 	body := map[string]any{
 		"name":            input["name"],
@@ -276,26 +244,15 @@ func (s *AgentService) UpdateCloudProvider(key string, input map[string]any) (ma
 		"supports_images": input["supports_images"],
 		"can_reason":      input["can_reason"],
 	}
-	status, raw, err := s.agentHTTPStatus(http.MethodPut, "/v1/config/providers/"+key, body)
-	if err != nil {
-		return nil, err
-	}
-	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("HTTP %d %s", status, string(raw))
-	}
-	return map[string]any{"key": key, "success": true}, nil
+	return s.mustOK(http.MethodPut, "/v1/config/providers/"+key, body)
 }
 
 func (s *AgentService) DeleteCloudProvider(key string) (map[string]any, error) {
 	if err := s.ensureServer(); err != nil {
 		return nil, err
 	}
-	status, raw, err := s.agentHTTPStatus(http.MethodDelete, "/v1/config/providers/"+key, nil)
-	if err != nil {
+	if err := s.mustOK(http.MethodDelete, "/v1/config/providers/"+key, nil); err != nil {
 		return nil, err
-	}
-	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("HTTP %d %s", status, string(raw))
 	}
 	return map[string]any{"key": key, "success": true}, nil
 }
@@ -348,8 +305,6 @@ func (s *AgentService) ProbeModelsEndpoint(baseURL, apiKey string) ([]string, er
 	return out, nil
 }
 
-// ===== MCP =====
-
 func (s *AgentService) ListMcpServers() ([]map[string]any, error) {
 	if err := s.ensureServer(); err != nil {
 		return nil, err
@@ -395,12 +350,8 @@ func (s *AgentService) putMcp(input map[string]any, originalName string) (map[st
 		"timeout":       input["timeout"],
 		"disabled":      input["disabled"],
 	}
-	status, raw, err := s.agentHTTPStatus(http.MethodPut, "/v1/config/mcp", body)
-	if err != nil {
+	if err := s.mustOK(http.MethodPut, "/v1/config/mcp", body); err != nil {
 		return nil, err
-	}
-	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("HTTP %d %s", status, string(raw))
 	}
 	return map[string]any{"name": input["name"], "success": true}, nil
 }
@@ -409,14 +360,21 @@ func (s *AgentService) DeleteMcpServer(name string) (map[string]any, error) {
 	if err := s.ensureServer(); err != nil {
 		return nil, err
 	}
-	status, raw, err := s.agentHTTPStatus(http.MethodPost, "/v1/config/mcp/remove", map[string]any{"name": name})
-	if err != nil {
+	if err := s.mustOK(http.MethodPost, "/v1/config/mcp/remove", map[string]any{"name": name}); err != nil {
 		return nil, err
 	}
-	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("HTTP %d %s", status, string(raw))
-	}
 	return map[string]any{"name": name, "success": true}, nil
+}
+
+func (s *AgentService) mustOK(method, path string, body any) error {
+	status, raw, err := s.agentHTTPStatus(method, path, body)
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("HTTP %d %s", status, string(raw))
+	}
+	return nil
 }
 
 func (s *AgentService) agentHTTPStatus(method, path string, body any) (int, []byte, error) {

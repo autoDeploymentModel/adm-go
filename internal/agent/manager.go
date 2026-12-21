@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,13 +42,6 @@ type Info struct {
 	Host        string `json:"host"`
 	WorkspaceID string `json:"workspace_id"`
 	ClientID    string `json:"client_id"`
-}
-
-type Status struct {
-	Running     bool    `json:"running"`
-	Host        *string `json:"host"`
-	WorkspaceID *string `json:"workspace_id"`
-	ClientID    *string `json:"client_id"`
 }
 
 type AdmAgentInfo struct {
@@ -136,32 +128,6 @@ func (m *Manager) ActiveWorkspace() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.active
-}
-
-func (m *Manager) Status() Status {
-	m.mu.Lock()
-	active := m.active
-	var client string
-	if s := m.sessions[active]; s != nil {
-		client = s.ClientID
-	}
-	m.mu.Unlock()
-
-	running := m.health()
-	st := Status{Running: running}
-	if running {
-		h := DefaultEndpointDisplay()
-		st.Host = &h
-	}
-	if active != "" {
-		w := active
-		st.WorkspaceID = &w
-	}
-	if client != "" {
-		c := client
-		st.ClientID = &c
-	}
-	return st
 }
 
 func (m *Manager) health() bool {
@@ -283,7 +249,6 @@ func (m *Manager) Start(clientID string) (Info, error) {
 	return info, nil
 }
 
-// EnsureServer 确保 daemon 常驻并持有租约（不再读本地 config.json、不建 workspace）。
 func (m *Manager) EnsureServer() error {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
@@ -291,7 +256,6 @@ func (m *Manager) EnsureServer() error {
 	return err
 }
 
-// EnsureAgentServer 对应 Rust ensure_agent_server：确保 daemon 常驻 + 租约心跳，返回 {host, client_id}。
 func (m *Manager) EnsureAgentServer() (map[string]any, error) {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
@@ -302,8 +266,6 @@ func (m *Manager) EnsureAgentServer() (map[string]any, error) {
 	return map[string]any{"host": info.Host, "client_id": info.ClientID}, nil
 }
 
-// WarmDaemon 后台预热 daemon（不阻塞窗口）：确保 server 常驻/租约，首次升级导入旧
-// config.json 并校准桌面日志级别（均在 ensureDaemonLocked 内完成）。
 func (m *Manager) WarmDaemon() {
 	go func() {
 		m.startMu.Lock()
@@ -315,7 +277,6 @@ func (m *Manager) WarmDaemon() {
 	}()
 }
 
-// ensureDaemonLocked 确保 server 可用 + 持有租约心跳（调用方必须持有 startMu）。
 func (m *Manager) ensureDaemonLocked() (Info, error) {
 	if err := m.ensureServerLocked(); err != nil {
 		return Info{}, err
@@ -342,7 +303,6 @@ func (m *Manager) ensureDaemonLocked() (Info, error) {
 	return Info{Host: DefaultEndpointDisplay(), ClientID: id}, nil
 }
 
-// ensureServerLocked 确保 server 进程可用（旧版 server 先尝试空闲关闭后替换）。
 func (m *Manager) ensureServerLocked() error {
 	m.runConfigMigrateLegacy()
 	m.ensureConfigValid()
@@ -351,7 +311,7 @@ func (m *Manager) ensureServerLocked() error {
 		if m.hasSettingsAPI() {
 			return nil
 		}
-		// 旧版 server：尝试空闲关闭后拉起自带 sidecar；非空闲则明确提示用户。
+
 		status, _, err := m.request(http.MethodPost, "/v1/control", map[string]any{"command": "shutdown_if_idle"}, 2*time.Second)
 		if err == nil && status == http.StatusOK {
 			deadline := time.Now().Add(2 * time.Second)
@@ -393,8 +353,6 @@ func (m *Manager) hasSettingsAPI() bool {
 	status, _, err := m.request(http.MethodGet, "/v1/settings", nil, 2*time.Second)
 	return err == nil && status != http.StatusNotFound
 }
-
-// ===== 客户端租约（server 常驻）=====
 
 func (m *Manager) putLease(clientID string) error {
 	status, raw, err := m.request(http.MethodPut, "/v1/clients/"+clientID+"/lease", map[string]any{"ttl_sec": leaseTTLSeconds}, 5*time.Second)
@@ -448,7 +406,6 @@ func (m *Manager) syncDebugLoggingFromSettings() {
 	logging.SetDebugEnabled(enabled)
 }
 
-// importLegacyConfig 首次升级导入旧 config.json 到服务端 desktop 段（幂等，失败下次 ensure 重试）。
 func (m *Manager) importLegacyConfig() {
 	if m.importDone.Load() {
 		return
@@ -477,15 +434,8 @@ func (m *Manager) importLegacyConfig() {
 	if imported, _ := res["imported"].(bool); !imported {
 		return
 	}
-	if dir, err := config.DataDir(); err == nil {
-		record := map[string]any{"source": settingsImportSource, "imported_at": time.Now().Unix()}
-		if b, e := json.MarshalIndent(record, "", "  "); e == nil {
-			_ = os.WriteFile(filepath.Join(dir, "settings_imported.json"), b, 0o644)
-		}
-	}
 }
 
-// settingsJSON 发送控制面 HTTP 请求并解析 JSON 对象（调用方确保 server 已运行）。
 func (m *Manager) settingsJSON(method, path string, body any) (map[string]any, error) {
 	status, raw, err := m.request(method, path, body, 10*time.Second)
 	if err != nil {
@@ -550,7 +500,6 @@ func (m *Manager) defaultWorkdirFromServer() (string, error) {
 	return "", nil
 }
 
-// DefaultWorkdir 读取服务端默认工作目录（不再读 config.json）。
 func (m *Manager) DefaultWorkdir() (string, error) {
 	if err := m.EnsureServer(); err != nil {
 		return "", err
@@ -653,7 +602,7 @@ func (m *Manager) stopInternal(reason string) {
 			clientIDs = append(clientIDs, s.ClientID)
 		}
 	}
-	// 桌面端租约 client_id 也一并注销（DELETE /v1/clients/{id} 同时释放租约）
+
 	if leaseID != "" && !seen[leaseID] {
 		clientIDs = append(clientIDs, leaseID)
 	}
@@ -664,31 +613,21 @@ func (m *Manager) stopInternal(reason string) {
 	m.killOwnedChild(child, done, started, reason)
 }
 
-// isExitReason 区分「桌面端退出」（应用退出 / 托盘退出）与「应用内主动停止（重启 Agent
-// 服务 / 启动失败清理）」。退出时自有子进程可能是与其它桌面端共享的 server，不能直接强杀。
 func isExitReason(reason string) bool {
 	return reason == "app_exit" || reason == "tray_quit"
 }
 
-// leaveSharedServer 判定 shutdown_if_idle 的响应是否表示「仍有其它客户端持有工作区」：
-// 服务端返回 409（backend.ErrServerNotIdle）时必须保留 server 继续服务其它客户端。
 func leaveSharedServer(status int, err error) bool {
 	return err == nil && status == http.StatusConflict
 }
 
-// gracefulExit 桌面端退出收尾：先按服务端契约注销本进程的 client（立即释放全部工作区
-// 占用，doc/server/server-api.md B.1/B.5），再请求空闲关闭。
-//   - 409：仍有其它客户端持有工作区 → 保留自有子进程继续运行（共享 server 由服务端在
-//     最后一个工作区被 teardown 时自行退出）；
-//   - 其余情况（200 / 服务已随最后一个工作区注销自行关闭 / 探测失败 / 旧版服务端）：
-//     先等自有子进程自行退出，超时再兜底强杀，避免残留孤儿。
 func (m *Manager) gracefulExit(reason string, child *exec.Cmd, done chan struct{}, started time.Time, clientIDs []string) {
 	owned := child != nil && child.Process != nil
 	if !owned && len(clientIDs) == 0 {
 		return
 	}
 	if !m.health() {
-		// server 已不可达：无法优雅交接，兜底强杀自有子进程
+
 		m.killOwnedChild(child, done, started, reason)
 		return
 	}
@@ -697,7 +636,7 @@ func (m *Manager) gracefulExit(reason string, child *exec.Cmd, done chan struct{
 	}
 	status, _, err := m.request(http.MethodPost, "/v1/control", map[string]any{"command": "shutdown_if_idle"}, 1500*time.Millisecond)
 	if !owned {
-		// 共享 server（非自有）：注销与空闲关闭请求已尽力发出，没有需要终止的子进程
+
 		return
 	}
 	pid := child.Process.Pid
@@ -722,7 +661,6 @@ func (m *Manager) gracefulExit(reason string, child *exec.Cmd, done chan struct{
 	m.killOwnedChild(child, done, started, reason)
 }
 
-// killOwnedChild 强杀自有子进程（已退出记 died，仍存活记 stop 后终止进程树）。
 func (m *Manager) killOwnedChild(child *exec.Cmd, done chan struct{}, started time.Time, reason string) {
 	if child == nil || child.Process == nil {
 		return
@@ -815,9 +753,6 @@ func (m *Manager) waitHealthy(timeout time.Duration) bool {
 			return true
 		}
 		if !m.childAlive() {
-			if m.health() {
-				return true
-			}
 			return false
 		}
 		if time.Now().After(deadline) {
@@ -851,9 +786,6 @@ func (m *Manager) startSSE(workspaceID, clientID string) {
 	go m.forwardSSE(ctx, workspaceID, clientID)
 }
 
-// sharedServerDeathThreshold：复用共享 server（无自有子进程）时，连续多少次 SSE 建连失败
-// 判定 server 已退出并通知前端自愈重启（与 ADM Tauri 端同阈值）。3 次 × 3s 重连间隔既能
-// 过滤服务短暂重启/抖动，又不会让 UI 长时间停在「连接失败」。
 const sharedServerDeathThreshold = 3
 
 func (m *Manager) forwardSSE(ctx context.Context, workspaceID, clientID string) {
@@ -877,9 +809,7 @@ func (m *Manager) forwardSSE(ctx context.Context, workspaceID, clientID string) 
 				emit(eventServerDied, map[string]any{})
 				return
 			}
-			// 自有子进程存活时维持原重连行为；没有自有子进程（复用的共享 server）无法靠
-			// 子进程退出判死，连续建连失败达到阈值即判定 server 已退出——否则前端永远只能
-			// 看到「admAgent server 未运行 / 连接失败」。
+
 			if !m.childAlive() {
 				sharedUnreachable++
 				if sharedUnreachable >= sharedServerDeathThreshold {
@@ -1069,46 +999,6 @@ func (m *Manager) HTTPRequest(method, path string, body any) (any, error) {
 		}
 		return nil, fmt.Errorf("HTTP %d %s %s: %s", status, strings.ToUpper(method), path, snippet)
 	}
-}
-
-func (m *Manager) ApplyDesktopConfig(patch map[string]any) error {
-	return m.applyConfig("/v1/config/desktop", patch)
-}
-
-// ApplyBrowserConfig writes the browser.enabled and browser.headless settings.
-func (m *Manager) ApplyBrowserConfig(patch map[string]any) error {
-	return m.applyConfig("/v1/config/browser", patch)
-}
-
-func (m *Manager) applyConfig(path string, patch map[string]any) error {
-	if !m.health() {
-		return fmt.Errorf("Agent 服务未运行")
-	}
-	status, raw, err := m.request(http.MethodPatch, path, patch, 10*time.Second)
-	if err != nil {
-		return err
-	}
-	if status < 200 || status >= 300 {
-		return fmt.Errorf("HTTP %d %s", status, string(raw))
-	}
-	var result struct {
-		ReloadErrors []string `json:"reload_errors"`
-	}
-	if err := json.Unmarshal(raw, &result); err == nil && len(result.ReloadErrors) > 0 {
-		return fmt.Errorf("部分工作区需重启 Agent: %s", strings.Join(result.ReloadErrors, "; "))
-	}
-	return nil
-}
-
-func (m *Manager) ApplyModelConfig(model string) error {
-	status, raw, err := m.request(http.MethodPut, "/v1/config/model", map[string]any{"model": model}, 10*time.Second)
-	if err != nil {
-		return err
-	}
-	if status < 200 || status >= 300 {
-		return fmt.Errorf("HTTP %d %s", status, string(raw))
-	}
-	return nil
 }
 
 func (m *Manager) GetProviders() ([]map[string]any, error) {
