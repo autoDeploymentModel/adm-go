@@ -677,7 +677,7 @@ func leaveSharedServer(status int, err error) bool {
 }
 
 // gracefulExit 桌面端退出收尾：先按服务端契约注销本进程的 client（立即释放全部工作区
-// 占用，doc/server-api.md B.1/B.5），再请求空闲关闭。
+// 占用，doc/server/server-api.md B.1/B.5），再请求空闲关闭。
 //   - 409：仍有其它客户端持有工作区 → 保留自有子进程继续运行（共享 server 由服务端在
 //     最后一个工作区被 teardown 时自行退出）；
 //   - 其余情况（200 / 服务已随最后一个工作区注销自行关闭 / 探测失败 / 旧版服务端）：

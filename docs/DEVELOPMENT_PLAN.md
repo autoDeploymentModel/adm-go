@@ -1,11 +1,11 @@
 # ADM-Go 开发方案（Wails v3 桌面端 1:1 复刻）
 
-> **2026-12 后续变更（配置服务端化，已落地）**：ADM-Go 配置并入全局 `admAgent.json.desktop`，读写统一走服务端 `/v1/settings*` / `/v1/settings/workdirs*`（与 ADM 共享一份配置）；本地 `config.json` 只读且仅用于首次升级 `POST /v1/settings/import`（`source:"adm-go"`，幂等），不再写入。`SettingsService` 仅保留 `DeleteLlamaCpp` / 本机 `SetDebugLogging`；`load_settings`/`save_settings`/workdir/set_agent_model_sync_pending/adopt_agent_model_settings 桥接 case 与 `config.go` 写盘/工作目录辅助已删除。`main.go` 启动后台 `WarmDaemon`（`ensure_agent_server` + 15s `PUT /v1/clients/{id}/lease` 续租 + 首次导入），退出时注销租约；spawn 不传 `--cwd`、不建默认 workspace。前端经 `src/settings.js` 访问设置，启动顺序与错误横幅见 `doc/frontend-architecture.md`。
+> **2026-12 后续变更（配置服务端化，已落地）**：ADM-Go 配置并入全局 `admAgent.json.desktop`，读写统一走服务端 `/v1/settings*` / `/v1/settings/workdirs*`（与 ADM 共享一份配置）；本地 `config.json` 只读且仅用于首次升级 `POST /v1/settings/import`（`source:"adm-go"`，幂等），不再写入。`SettingsService` 仅保留 `DeleteLlamaCpp` / 本机 `SetDebugLogging`；`load_settings`/`save_settings`/workdir/set_agent_model_sync_pending/adopt_agent_model_settings 桥接 case 与 `config.go` 写盘/工作目录辅助已删除。`main.go` 启动后台 `WarmDaemon`（`ensure_agent_server` + 15s `PUT /v1/clients/{id}/lease` 续租 + 首次导入），退出时注销租约；spawn 不传 `--cwd`、不建默认 workspace。前端经 `src/settings.js` 访问设置，启动顺序与错误横幅见 `doc/desktop/frontend-architecture.md`。
 
 > 状态：**待审核**（v0.1，2026-12-06）
 > 目标仓库：`F:/trae/adm/adm-go`（独立 Git 仓库）
 > 参考基线：ADM `v0.8.7`（Tauri `2.11.5` + Rust + 原生 HTML/CSS/JS）
-> 服务端基线：`admAgent/` 当前实现（HTTP API 见 `../doc/server-api.md`）
+> 服务端基线：`admAgent/` 当前实现（HTTP API 见 `../doc/server/server-api.md`）
 > Wails 基线：v3.1.x（2026-10-26 发布 v3.0.0 稳定版，之后每周 minor；实现时锁定精确 tag，不使用 nightly）
 
 本文只描述实现方案，不包含实现代码。审核通过后按第 8 节里程碑执行。
@@ -504,7 +504,7 @@ adm-go/
 - 文件：`adm-desktop.jsonl`；路径见 2.5；
 - writer：有界 channel + 独立 goroutine，100ms/50 条批量，WARN/ERROR 立即 flush；
 - 跨进程锁：Windows `LockFileEx`、Unix `flock`；20MB + 3 轮转；
-- 事件字段与 `../doc/admAgent-log-schema.json` 一致；UI 日志命令保持 `origin=ui/doc/ui_seq/ts_ms`，Go 补 `proc/pid/boot/seq`；
+- 事件字段与 `../doc/reference/admAgent-log-schema.json` 一致；UI 日志命令保持 `origin=ui/doc/ui_seq/ts_ms`，Go 补 `proc/pid/boot/seq`；
 - panic hook 独立 emergency append，脱敏后写 `sensitive=true` 的 `proc.panic`。
 
 ### 5.4 本地模型生命周期（`ModelService`）
@@ -605,7 +605,7 @@ adm-go/
 
 **退出清理（`Stop("app_exit"|"tray_quit")`）**
 
-- 退出原因（`app_exit`/`tray_quit`）走优雅退出：先取消全部 SSE goroutine，再对每个会话的 `client_id` 调 `DELETE /v1/clients/{client_id}`（立即释放工作区占用），然后 `POST /v1/control {"command":"shutdown_if_idle"}`（服务端契约见 `doc/server-api.md` B.1/B.5）；
+- 退出原因（`app_exit`/`tray_quit`）走优雅退出：先取消全部 SSE goroutine，再对每个会话的 `client_id` 调 `DELETE /v1/clients/{client_id}`（立即释放工作区占用），然后 `POST /v1/control {"command":"shutdown_if_idle"}`（服务端契约见 `doc/server/server-api.md` B.1/B.5）；
 - 自有子进程：响应 `409`（其它客户端仍持有工作区）→ 不终止子进程，写 `desktop.server.detach`，由服务端在最后一个工作区被 teardown 时自行退出；其它响应 / 请求失败 → 等子进程自行退出（最多 1.5s），超时兜底 `KillProcessTree`（写 `desktop.server.stop`）；
 - 非退出原因（`user_stop` 等主动停止 / 启动失败清理）维持强杀自有子进程语义；
 - 与 ADM Tauri 端 `agent::kill_agent_session` 对齐。
@@ -788,7 +788,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 
 ### 6.5 日志
 
-- 文件名、目录、轮转、批量、锁、schema 与 `../doc/admAgent-ai-logging-plan.md` / `admAgent-log-schema.json` 一致；
+- 文件名、目录、轮转、批量、锁、schema 与 `../doc/plans/admAgent-ai-logging-plan.md` / `../doc/reference/admAgent-log-schema.json` 一致；
 - 桌面端只写 `adm-desktop.jsonl`；不续写旧日志；
 - `debug_logging=false` 时仍写 WARN/ERROR。
 - 运行中轮转：每 20MB 在写入前轮转（`adm-desktop.jsonl.1`–`.3` 三份备份），启动时也检查一次；旧实现只在进程启动时改名且只留一份 `.1`，长驻进程可无限增长（2026-12-18 实测 22MB+ 仍在写）。每条事件补齐 schema v1 必需字段 `v/proc="adm-desktop"/pid/boot(uuid)/seq`；JS 批量日志（`DebugLogBatch`）把嵌套 `attrs/trace` 展平并保留 `origin/doc/ui_seq`（`origin=ui` 时 schema 要求 `doc`）。
