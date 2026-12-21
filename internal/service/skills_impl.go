@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"admgo/internal/config"
 )
 
 const maxSkillZipBytes = 50 * 1024 * 1024
@@ -21,7 +20,7 @@ type skillPack struct {
 	EntryRoot string
 }
 
-func installSkillFromStore(skillName, skillURL, target string, overwrite bool) (map[string]any, error) {
+func installSkillFromStore(skillName, skillURL, target string, overwrite bool, workdir string) (map[string]any, error) {
 	if strings.TrimSpace(skillURL) == "" {
 		return nil, fmt.Errorf("[skill:invalid] 技能下载地址为空")
 	}
@@ -49,10 +48,10 @@ func installSkillFromStore(skillName, skillURL, target string, overwrite bool) (
 	if err != nil {
 		return nil, err
 	}
-	return installSkillZip(zipPath, target, overwrite, skillName)
+	return installSkillZip(zipPath, target, overwrite, skillName, workdir)
 }
 
-func installSkillZip(zipPath, target string, overwrite bool, expectedName string) (map[string]any, error) {
+func installSkillZip(zipPath, target string, overwrite bool, expectedName, workdir string) (map[string]any, error) {
 	pack, err := validateSkillZip(zipPath, expectedName)
 	if err != nil {
 		return nil, err
@@ -60,7 +59,7 @@ func installSkillZip(zipPath, target string, overwrite bool, expectedName string
 	if strings.TrimSpace(target) == "" {
 		return map[string]any{"ok": true, "name": pack.Name}, nil
 	}
-	root, err := skillTargetRoot(target)
+	root, err := skillTargetRoot(target, workdir)
 	if err != nil {
 		return nil, err
 	}
@@ -216,11 +215,11 @@ func extractSkillZip(zipPath, staging string, pack skillPack) error {
 	return nil
 }
 
-func uninstallSkillDir(skillName, target string) error {
+func uninstallSkillDir(skillName, target, workdir string) error {
 	if !validSkillName(skillName) {
 		return fmt.Errorf("非法技能名: %s", skillName)
 	}
-	root, err := skillTargetRoot(target)
+	root, err := skillTargetRoot(target, workdir)
 	if err != nil {
 		return err
 	}
@@ -231,7 +230,7 @@ func uninstallSkillDir(skillName, target string) error {
 	return os.RemoveAll(dir)
 }
 
-func skillTargetRoot(target string) (string, error) {
+func skillTargetRoot(target, workdir string) (string, error) {
 	switch target {
 	case "global", "user":
 		if runtimeIsWindows() {
@@ -247,8 +246,7 @@ func skillTargetRoot(target string) (string, error) {
 		}
 		return filepath.Join(home, ".config", "admAgent", "skills"), nil
 	case "project":
-		workdir, err := config.EnsureDefaultWorkdir()
-		if err != nil || strings.TrimSpace(workdir) == "" {
+		if strings.TrimSpace(workdir) == "" {
 			return "", fmt.Errorf("未配置项目工作目录，无法安装到当前项目")
 		}
 		return filepath.Join(workdir, ".agents", "skills"), nil

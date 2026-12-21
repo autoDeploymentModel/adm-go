@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"admgo/internal/agent"
-	"admgo/internal/config"
 )
 
 type AgentService struct {
@@ -58,32 +57,9 @@ func (s *AgentService) GetAdmAgentVersion() (*string, error) {
 	return s.agent.Version()
 }
 
-func (s *AgentService) GetAgentWorkdir() (string, error) {
-	return config.EnsureDefaultWorkdir()
-}
-
-func (s *AgentService) SetAgentWorkdir(workdir string) error {
-	return config.SetAgentWorkdir(workdir)
-}
-
-func (s *AgentService) GetWorkdirs() ([]config.WorkDirEntry, error) {
-	return config.GetWorkdirs()
-}
-
-func (s *AgentService) AddWorkdir(path string) ([]config.WorkDirEntry, error) {
-	return config.AddWorkdir(path)
-}
-
-func (s *AgentService) RemoveWorkdir(path string) ([]config.WorkDirEntry, error) {
-	return config.RemoveWorkdir(path)
-}
-
-func (s *AgentService) SetDefaultWorkdir(path string) ([]config.WorkDirEntry, error) {
-	return config.SetDefaultWorkdir(path)
-}
-
-func (s *AgentService) ValidateWorkdirs() ([]string, error) {
-	return config.ValidateWorkdirs()
+// EnsureAgentServer 确保 daemon 常驻 + 租约，返回 {host, client_id}（不建 workspace）。
+func (s *AgentService) EnsureAgentServer() (map[string]any, error) {
+	return s.agent.EnsureAgentServer()
 }
 
 func (s *AgentService) ReadProjectMemory(workspaceID string) (any, error) {
@@ -169,35 +145,6 @@ func (s *AgentService) workspaceDataDir(workspaceID string) (string, error) {
 	}
 	dir, _ := obj["data_dir"].(string)
 	return dir, nil
-}
-
-func (s *AgentService) SetAgentModelSyncPending(pending bool) error {
-	settings, err := config.LoadSettings()
-	if err != nil {
-		return err
-	}
-	settings.AgentModelSyncPending = pending
-	_, err = config.SaveSettings(settings)
-	return err
-}
-
-func (s *AgentService) AdoptAgentModelSettings(providerKey string, modelCfg map[string]any) error {
-	settings, err := config.LoadSettings()
-	if err != nil {
-		return err
-	}
-	if providerKey != "" {
-		settings.AgentDefaultProvider = providerKey
-	}
-	if reasoning, _ := modelCfg["reasoning_effort"].(string); reasoning != "" {
-		settings.AgentReasoningEffort = reasoning
-	}
-	if temp, ok := modelCfg["temperature"].(float64); ok {
-		settings.AgentTemperature = &temp
-	}
-	settings.AgentModelSyncPending = false
-	_, err = config.SaveSettings(settings)
-	return err
 }
 
 func (s *AgentService) AgentLspFixTargets() []any {

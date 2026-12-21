@@ -68,10 +68,6 @@ type Settings struct {
 	AgentModelSyncPending  bool             `json:"agent_model_sync_pending"`
 }
 
-type SaveSettingsResult struct {
-	AgentSyncError *string `json:"agent_sync_error"`
-}
-
 func DefaultSettings() Settings {
 	return Settings{
 		LaunchParams:         LaunchParams{},
@@ -80,8 +76,6 @@ func DefaultSettings() Settings {
 		AgentProxy:           AgentProxyConfig{},
 	}
 }
-
-var configWriteMu sync.Mutex
 
 func exeDir() (string, error) {
 	exe, err := os.Executable()
@@ -410,21 +404,6 @@ func LlamaServerPath() (string, error) {
 	return "", errors.New("未找到 llama-server 在目录: " + dir)
 }
 
-func PlatformDefaultWorkdir() string {
-	if runtime.GOOS == "windows" {
-		if d, err := exeDir(); err == nil {
-			return d
-		}
-	}
-	if h, err := homeDir(); err == nil {
-		return h
-	}
-	if d, err := exeDir(); err == nil {
-		return d
-	}
-	return "."
-}
-
 func AgentProcessCwd() (string, error) {
 	if runtime.GOOS == "windows" {
 		if p, err := AgentBinaryPath(); err == nil {
@@ -465,203 +444,4 @@ func LoadSettings() (Settings, error) {
 		settings.AgentWorkdirs = []WorkDirEntry{}
 	}
 	return settings, nil
-}
-
-func SaveSettings(settings Settings) (SaveSettingsResult, error) {
-	settings.AgentVisionModel = NormalizeVisionModel(settings.AgentVisionModel)
-	if settings.AgentWorkdirs == nil {
-		settings.AgentWorkdirs = []WorkDirEntry{}
-	}
-	path, err := ConfigPath()
-	if err != nil {
-		return SaveSettingsResult{}, err
-	}
-	configWriteMu.Lock()
-	defer configWriteMu.Unlock()
-	raw, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return SaveSettingsResult{}, err
-	}
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
-		return SaveSettingsResult{}, err
-	}
-	if f, err := os.OpenFile(path, os.O_RDWR, 0o644); err == nil {
-		_ = f.Sync()
-		_ = f.Close()
-	}
-	return SaveSettingsResult{}, nil
-}
-
-func loadWorkdirs() ([]WorkDirEntry, error) {
-	settings, err := LoadSettings()
-	if err != nil {
-		return nil, err
-	}
-	if len(settings.AgentWorkdirs) == 0 && strings.TrimSpace(settings.AgentWorkdir) != "" {
-		migrated := []WorkDirEntry{{Path: settings.AgentWorkdir, IsDefault: true}}
-		if err := saveWorkdirsInternal(migrated); err != nil {
-			return nil, err
-		}
-		return migrated, nil
-	}
-	if settings.AgentWorkdirs == nil {
-		return []WorkDirEntry{}, nil
-	}
-	return settings.AgentWorkdirs, nil
-}
-
-func saveWorkdirsInternal(dirs []WorkDirEntry) error {
-	settings, err := LoadSettings()
-	if err != nil {
-		return err
-	}
-	settings.AgentWorkdirs = dirs
-	defaultPath := ""
-	for _, d := range dirs {
-		if d.IsDefault {
-			defaultPath = d.Path
-			break
-		}
-	}
-	if defaultPath == "" && len(dirs) > 0 {
-		defaultPath = dirs[0].Path
-	}
-	settings.AgentWorkdir = defaultPath
-	_, err = SaveSettings(settings)
-	return err
-}
-
-func EnsureDefaultWorkdir() (string, error) {
-	settings, err := LoadSettings()
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(settings.AgentWorkdir) != "" {
-		return settings.AgentWorkdir, nil
-	}
-	dirs, err := loadWorkdirs()
-	if err != nil {
-		return "", err
-	}
-	if len(dirs) > 0 {
-		def := dirs[0].Path
-		for _, d := range dirs {
-			if d.IsDefault {
-				def = d.Path
-				break
-			}
-		}
-		settings.AgentWorkdir = def
-		if _, err := SaveSettings(settings); err != nil {
-			return "", err
-		}
-		return def, nil
-	}
-	def := PlatformDefaultWorkdir()
-	if err := saveWorkdirsInternal([]WorkDirEntry{{Path: def, IsDefault: true}}); err != nil {
-		return "", err
-	}
-	return def, nil
-}
-
-func SetAgentWorkdir(workdir string) error {
-	settings, err := LoadSettings()
-	if err != nil {
-		return err
-	}
-	settings.AgentWorkdir = strings.TrimSpace(workdir)
-	_, err = SaveSettings(settings)
-	return err
-}
-
-func GetWorkdirs() ([]WorkDirEntry, error) {
-	if _, err := EnsureDefaultWorkdir(); err != nil {
-		return nil, err
-	}
-	return loadWorkdirs()
-}
-
-func AddWorkdir(path string) ([]WorkDirEntry, error) {
-	dirs, err := loadWorkdirs()
-	if err != nil {
-		return nil, err
-	}
-	path = strings.TrimSpace(path)
-	for _, d := range dirs {
-		if d.Path == path {
-			return dirs, nil
-		}
-	}
-	dirs = append(dirs, WorkDirEntry{Path: path, IsDefault: len(dirs) == 0})
-	if err := saveWorkdirsInternal(dirs); err != nil {
-		return nil, err
-	}
-	return dirs, nil
-}
-
-func RemoveWorkdir(path string) ([]WorkDirEntry, error) {
-	dirs, err := loadWorkdirs()
-	if err != nil {
-		return nil, err
-	}
-	path = strings.TrimSpace(path)
-	removedDefault := false
-	out := dirs[:0]
-	for _, d := range dirs {
-		if d.Path == path {
-			removedDefault = removedDefault || d.IsDefault
-			continue
-		}
-		out = append(out, d)
-	}
-	if removedDefault && len(out) > 0 {
-		out[0].IsDefault = true
-	}
-	if err := saveWorkdirsInternal(out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func SetDefaultWorkdir(path string) ([]WorkDirEntry, error) {
-	dirs, err := loadWorkdirs()
-	if err != nil {
-		return nil, err
-	}
-	path = strings.TrimSpace(path)
-	for i := range dirs {
-		dirs[i].IsDefault = dirs[i].Path == path
-	}
-	if err := saveWorkdirsInternal(dirs); err != nil {
-		return nil, err
-	}
-	return dirs, nil
-}
-
-func ValidateWorkdirs() ([]string, error) {
-	dirs, err := loadWorkdirs()
-	if err != nil {
-		return nil, err
-	}
-	removed := []string{}
-	removedDefault := false
-	out := dirs[:0]
-	for _, d := range dirs {
-		st, err := os.Stat(d.Path)
-		if err != nil || !st.IsDir() {
-			removed = append(removed, d.Path)
-			removedDefault = removedDefault || d.IsDefault
-			continue
-		}
-		out = append(out, d)
-	}
-	if removedDefault && len(out) > 0 {
-		out[0].IsDefault = true
-	}
-	if len(removed) > 0 {
-		if err := saveWorkdirsInternal(out); err != nil {
-			return nil, err
-		}
-	}
-	return removed, nil
 }

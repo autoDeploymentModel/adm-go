@@ -6,49 +6,27 @@ import (
 	"testing"
 )
 
-func TestSettingsRoundTrip(t *testing.T) {
+func TestLoadLegacySettingsReadOnly(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ADM_GO_DATA_DIR", dir)
-
-	settings := DefaultSettings()
-	settings.AgentDefaultProvider = "local"
-	settings.AgentThinkingEnabled = false
-	settings.AgentReasoningEffort = "high"
-	settings.AgentWorkdirs = []WorkDirEntry{{Path: dir, IsDefault: true}}
-	settings.AgentWorkdir = dir
-	settings.AgentProjectMemorySync = nil
-	settings.AgentLSPEnabled = nil
-
-	if _, err := SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
-	}
+	// 无文件：返回默认且不落盘
 	got, err := LoadSettings()
-	if err != nil {
-		t.Fatalf("LoadSettings: %v", err)
+	if err != nil || got.Language != "" {
+		t.Fatalf("LoadSettings empty: %+v %v", got, err)
 	}
-	if got.AgentDefaultProvider != "local" || got.AgentThinkingEnabled || got.AgentReasoningEffort != "high" {
-		t.Fatalf("unexpected settings: %+v", got)
+	if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
+		t.Fatal("LoadSettings must not create config.json")
 	}
-	if got.AgentProjectMemorySync != nil {
-		t.Fatalf("agent_project_memory_sync should stay nil when unset")
-	}
-	if got.AgentLSPEnabled != nil {
-		t.Fatalf("agent_lsp_enabled should stay nil when unset")
-	}
-	disabled := false
-	settings.AgentLSPEnabled = &disabled
-	if _, err := SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings(false): %v", err)
+	raw := []byte(`{"language":"en","agent_default_provider":"local","agent_workdirs":[{"path":"/tmp/p","is_default":true}]}`)
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	got, err = LoadSettings()
 	if err != nil {
-		t.Fatalf("LoadSettings(false): %v", err)
+		t.Fatalf("LoadSettings legacy: %v", err)
 	}
-	if got.AgentLSPEnabled == nil || *got.AgentLSPEnabled {
-		t.Fatalf("agent_lsp_enabled=false should round-trip, got %v", got.AgentLSPEnabled)
-	}
-	if len(got.AgentWorkdirs) != 1 || got.AgentWorkdirs[0].Path != dir || !got.AgentWorkdirs[0].IsDefault {
-		t.Fatalf("unexpected workdirs: %+v", got.AgentWorkdirs)
+	if got.Language != "en" || got.AgentDefaultProvider != "local" || len(got.AgentWorkdirs) != 1 || got.AgentWorkdirs[0].Path != "/tmp/p" {
+		t.Fatalf("unexpected legacy settings: %+v", got)
 	}
 }
 
@@ -63,35 +41,6 @@ func TestNormalizeVisionModel(t *testing.T) {
 		if got := NormalizeVisionModel(in); got != want {
 			t.Fatalf("NormalizeVisionModel(%q)=%q want %q", in, got, want)
 		}
-	}
-}
-
-func TestWorkdirOperations(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("ADM_GO_DATA_DIR", dir)
-	first := filepath.Join(dir, "a")
-	second := filepath.Join(dir, "b")
-	if err := os.MkdirAll(first, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(second, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dirs, err := AddWorkdir(first)
-	if err != nil || len(dirs) != 1 || !dirs[0].IsDefault {
-		t.Fatalf("AddWorkdir first: %+v %v", dirs, err)
-	}
-	dirs, err = AddWorkdir(second)
-	if err != nil || len(dirs) != 2 || dirs[1].IsDefault {
-		t.Fatalf("AddWorkdir second: %+v %v", dirs, err)
-	}
-	dirs, err = SetDefaultWorkdir(second)
-	if err != nil || !dirs[1].IsDefault || dirs[0].IsDefault {
-		t.Fatalf("SetDefaultWorkdir: %+v %v", dirs, err)
-	}
-	removed, err := RemoveWorkdir(second)
-	if err != nil || len(removed) != 1 || !removed[0].IsDefault {
-		t.Fatalf("RemoveWorkdir: %+v %v", removed, err)
 	}
 }
 

@@ -13,7 +13,14 @@ const upstreamSrc = process.env.ADM_GO_UPSTREAM_SRC
 const dest = path.join(root, "frontend", "dist");
 const overlay = path.join(root, "web");
 
-const entries = ["index.html", "i18n.js", "types.d.ts", "views", "vendor"];
+// 自动镜像 src/ 顶层全部条目（新增顶层模块如 settings.js 无需手动登记）；
+// 隐藏文件不镜像。
+const entries = fs.existsSync(upstreamSrc)
+  ? fs
+      .readdirSync(upstreamSrc, { withFileTypes: true })
+      .filter((entry) => !entry.name.startsWith("."))
+      .map((entry) => entry.name)
+  : [];
 
 function copyDir(src, dst) {
   fs.mkdirSync(dst, { recursive: true });

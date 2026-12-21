@@ -18,6 +18,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"admgo/internal/agent"
 	"admgo/internal/config"
 	"admgo/internal/logging"
 	"admgo/internal/platform"
@@ -49,9 +50,22 @@ func NewDockerService() *DockerService {
 
 // ===== Skills =====
 
-type SkillService struct{}
+type SkillService struct {
+	agent *agent.Manager
+}
 
-func NewSkillService() *SkillService { return &SkillService{} }
+func NewSkillService(m *agent.Manager) *SkillService { return &SkillService{agent: m} }
+
+func (s *SkillService) projectWorkdir() string {
+	if s.agent == nil {
+		return ""
+	}
+	wd, err := s.agent.DefaultWorkdir()
+	if err != nil {
+		return ""
+	}
+	return wd
+}
 
 type SkillStoreItem struct {
 	SkillName string `json:"skill_name"`
@@ -108,7 +122,7 @@ func (s *SkillService) ListInstalledSkills() ([]InstalledSkill, error) {
 			struct{ source, path string }{"user", filepath.Join(home, ".claude", "skills")},
 		)
 	}
-	if wd, err := config.EnsureDefaultWorkdir(); err == nil {
+	if wd := s.projectWorkdir(); wd != "" {
 		dirs = append(dirs, struct{ source, path string }{"project", filepath.Join(wd, ".agents", "skills")})
 	}
 	seen := map[string]bool{}
@@ -147,15 +161,15 @@ func firstDescription(content string) string {
 }
 
 func (s *SkillService) InstallSkill(skillName, skillURL, target string, overwrite bool) (map[string]any, error) {
-	return installSkillFromStore(skillName, skillURL, target, overwrite)
+	return installSkillFromStore(skillName, skillURL, target, overwrite, s.projectWorkdir())
 }
 
 func (s *SkillService) InstallSkillFromZip(zipPath, target string, overwrite bool) (map[string]any, error) {
-	return installSkillZip(zipPath, target, overwrite, "")
+	return installSkillZip(zipPath, target, overwrite, "", s.projectWorkdir())
 }
 
 func (s *SkillService) UninstallSkill(skillName, target string) error {
-	return uninstallSkillDir(skillName, target)
+	return uninstallSkillDir(skillName, target, s.projectWorkdir())
 }
 
 // ===== Logs =====

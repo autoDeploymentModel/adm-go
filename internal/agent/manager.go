@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,16 +58,25 @@ type AdmAgentInfo struct {
 }
 
 type Manager struct {
-	mu           sync.Mutex
-	startMu      sync.Mutex
-	child        *exec.Cmd
-	childDone    chan struct{}
-	childStarted time.Time
-	sessions     map[string]*Session
-	active       string
-	exiting      atomic.Bool
-	migrateOnce  sync.Once
+	mu            sync.Mutex
+	startMu       sync.Mutex
+	child         *exec.Cmd
+	childDone     chan struct{}
+	childStarted  time.Time
+	sessions      map[string]*Session
+	active        string
+	exiting       atomic.Bool
+	migrateOnce   sync.Once
+	importDone    atomic.Bool
+	leaseClientID string
+	leaseStop     chan struct{}
 }
+
+const (
+	leaseTTLSeconds        = 45
+	leaseHeartbeatInterval = 15 * time.Second
+	settingsImportSource   = "adm-go"
+)
 
 func NewManager() *Manager {
 	return &Manager{sessions: map[string]*Session{}}
@@ -240,58 +250,27 @@ func (m *Manager) Start(clientID string) (Info, error) {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 
-	workdir, err := config.EnsureDefaultWorkdir()
+	daemon, err := m.ensureDaemonLocked()
 	if err != nil {
 		return Info{}, err
 	}
-	m.runConfigMigrateLegacy()
-	m.ensureConfigValid()
 
 	m.mu.Lock()
 	active := m.active
 	existing := m.sessions[active]
 	m.mu.Unlock()
 	if existing != nil && m.serverUsable() {
-		m.applyStartupConfig()
 		return Info{Host: DefaultEndpointDisplay(), WorkspaceID: existing.WorkspaceID, ClientID: existing.ClientID}, nil
 	}
 
-	if !m.health() {
-		m.stopInternal("start")
+	workdir, _ := m.defaultWorkdirFromServer()
+	if strings.TrimSpace(workdir) == "" {
+		workdir, _ = config.AgentProcessCwd()
 	}
-
-	agentPath, err := config.AgentBinaryPath()
-	if err != nil {
-		return Info{}, err
-	}
-	if _, err := os.Stat(agentPath); err != nil {
-		return Info{}, fmt.Errorf("未找到 admAgent 工具: %s", agentPath)
-	}
-	if !m.health() {
-		if err := m.spawn(agentPath, workdir); err != nil {
-			return Info{}, err
-		}
-	}
-	if !m.waitHealthy(5 * time.Second) {
-		m.stopInternal("start_failed")
-		return Info{}, fmt.Errorf("等待 admAgent server 启动超时（5秒），请检查 admAgent 是否正常")
-	}
-
-	_, _, _ = m.request(http.MethodPost, "/v1/log/source", map[string]any{
-		"desktop_log": logging.Path(),
-		"schema":      1,
-	}, 3*time.Second)
-	m.applyStartupConfig()
 
 	clientID = NewClientID(clientID)
-	processCwd, _ := config.AgentProcessCwd()
-	workspacePath := workdir
-	if strings.TrimSpace(workspacePath) == "" {
-		workspacePath = processCwd
-	}
-	wsID, err := m.postWorkspace(workspacePath, clientID, 10*time.Second)
+	wsID, err := m.postWorkspace(workdir, clientID, 10*time.Second)
 	if err != nil {
-		m.stopInternal("start_failed")
 		return Info{}, err
 	}
 	m.startSSE(wsID, clientID)
@@ -299,19 +278,96 @@ func (m *Manager) Start(clientID string) (Info, error) {
 	m.active = wsID
 	m.mu.Unlock()
 
-	info := Info{Host: DefaultEndpointDisplay(), WorkspaceID: wsID, ClientID: clientID}
+	info := Info{Host: daemon.Host, WorkspaceID: wsID, ClientID: clientID}
 	emit(eventServerReady, map[string]any{"host": info.Host, "workspace_id": wsID})
 	return info, nil
 }
 
+// EnsureServer 确保 daemon 常驻并持有租约（不再读本地 config.json、不建 workspace）。
 func (m *Manager) EnsureServer() error {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
+	_, err := m.ensureDaemonLocked()
+	return err
+}
+
+// EnsureAgentServer 对应 Rust ensure_agent_server：确保 daemon 常驻 + 租约心跳，返回 {host, client_id}。
+func (m *Manager) EnsureAgentServer() (map[string]any, error) {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	info, err := m.ensureDaemonLocked()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"host": info.Host, "client_id": info.ClientID}, nil
+}
+
+// WarmDaemon 后台预热 daemon（不阻塞窗口）：确保 server 常驻/租约，首次升级导入旧
+// config.json 并校准桌面日志级别（均在 ensureDaemonLocked 内完成）。
+func (m *Manager) WarmDaemon() {
+	go func() {
+		m.startMu.Lock()
+		_, err := m.ensureDaemonLocked()
+		m.startMu.Unlock()
+		if err != nil {
+			logging.Warnf("desktop.server", "desktop.server.warm_failed", "Warm admAgent daemon failed", map[string]any{"err": err.Error()})
+		}
+	}()
+}
+
+// ensureDaemonLocked 确保 server 可用 + 持有租约心跳（调用方必须持有 startMu）。
+func (m *Manager) ensureDaemonLocked() (Info, error) {
+	if err := m.ensureServerLocked(); err != nil {
+		return Info{}, err
+	}
+	m.mu.Lock()
+	if m.leaseClientID == "" {
+		m.leaseClientID = NewClientID("")
+	}
+	id := m.leaseClientID
+	var stop chan struct{}
+	if m.leaseStop == nil {
+		stop = make(chan struct{})
+		m.leaseStop = stop
+	}
+	m.mu.Unlock()
+	if stop != nil {
+		m.startLeaseHeartbeat(id, stop)
+	}
+	if err := m.putLease(id); err != nil {
+		return Info{}, err
+	}
+	m.importLegacyConfig()
+	m.syncDebugLoggingFromSettings()
+	return Info{Host: DefaultEndpointDisplay(), ClientID: id}, nil
+}
+
+// ensureServerLocked 确保 server 进程可用（旧版 server 先尝试空闲关闭后替换）。
+func (m *Manager) ensureServerLocked() error {
 	m.runConfigMigrateLegacy()
 	m.ensureConfigValid()
+
 	if m.health() {
-		return nil
+		if m.hasSettingsAPI() {
+			return nil
+		}
+		// 旧版 server：尝试空闲关闭后拉起自带 sidecar；非空闲则明确提示用户。
+		status, _, err := m.request(http.MethodPost, "/v1/control", map[string]any{"command": "shutdown_if_idle"}, 2*time.Second)
+		if err == nil && status == http.StatusOK {
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if !m.health() {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+		if m.health() {
+			return fmt.Errorf("检测到旧版 admAgent 服务正在运行且仍有活跃工作区，请退出旧版 Agent 服务后重启桌面端")
+		}
 	}
+
+	m.stopInternal("start")
 	agentPath, err := config.AgentBinaryPath()
 	if err != nil {
 		return err
@@ -319,16 +375,187 @@ func (m *Manager) EnsureServer() error {
 	if _, err := os.Stat(agentPath); err != nil {
 		return fmt.Errorf("未找到 admAgent 工具: %s", agentPath)
 	}
-	workdir, _ := config.EnsureDefaultWorkdir()
-	if err := m.spawn(agentPath, workdir); err != nil {
+	if err := m.spawn(agentPath); err != nil {
 		return err
 	}
 	if !m.waitHealthy(5 * time.Second) {
-		m.stopInternal("ensure_failed")
-		return fmt.Errorf("等待 admAgent server 启动超时（5秒）")
+		m.stopInternal("start_failed")
+		return fmt.Errorf("等待 admAgent server 启动超时（5秒），请检查 admAgent 是否正常")
 	}
-	m.applyStartupConfig()
+	_, _, _ = m.request(http.MethodPost, "/v1/log/source", map[string]any{
+		"desktop_log": logging.Path(),
+		"schema":      1,
+	}, 3*time.Second)
 	return nil
+}
+
+func (m *Manager) hasSettingsAPI() bool {
+	status, _, err := m.request(http.MethodGet, "/v1/settings", nil, 2*time.Second)
+	return err == nil && status != http.StatusNotFound
+}
+
+// ===== 客户端租约（server 常驻）=====
+
+func (m *Manager) putLease(clientID string) error {
+	status, raw, err := m.request(http.MethodPut, "/v1/clients/"+clientID+"/lease", map[string]any{"ttl_sec": leaseTTLSeconds}, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("续期 Agent 服务租约失败: HTTP %d %s", status, strings.TrimSpace(string(raw)))
+	}
+	return nil
+}
+
+func (m *Manager) startLeaseHeartbeat(id string, stop chan struct{}) {
+	go func() {
+		ticker := time.NewTicker(leaseHeartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if m.exiting.Load() {
+					return
+				}
+				if err := m.putLease(id); err != nil {
+					logging.Warnf("desktop.server", "desktop.server.lease_renew_failed", "Lease renewal failed", map[string]any{"err": err.Error()})
+					if !m.health() {
+						emit(eventServerDied, map[string]any{"reason": "lease_renew_failed"})
+					}
+				}
+			}
+		}
+	}()
+}
+
+func (m *Manager) syncDebugLoggingFromSettings() {
+	status, raw, err := m.request(http.MethodGet, "/v1/settings", nil, 5*time.Second)
+	if err != nil || status < 200 || status >= 300 {
+		return
+	}
+	var view map[string]any
+	if json.Unmarshal(raw, &view) != nil {
+		return
+	}
+	enabled := false
+	if dbg, ok := view["debug"].(map[string]any); ok {
+		if v, ok := dbg["logging"].(bool); ok {
+			enabled = v
+		}
+	}
+	logging.SetDebugEnabled(enabled)
+}
+
+// importLegacyConfig 首次升级导入旧 config.json 到服务端 desktop 段（幂等，失败下次 ensure 重试）。
+func (m *Manager) importLegacyConfig() {
+	if m.importDone.Load() {
+		return
+	}
+	path, err := config.ConfigPath()
+	if err != nil {
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	cfg := map[string]any{}
+	if json.Unmarshal(raw, &cfg) != nil {
+		return
+	}
+	res, err := m.settingsJSON(http.MethodPost, "/v1/settings/import", map[string]any{
+		"source": settingsImportSource,
+		"config": cfg,
+	})
+	if err != nil {
+		logging.Warnf("desktop.config", "desktop.config.import_failed", "Legacy config import failed", map[string]any{"err": err.Error()})
+		return
+	}
+	m.importDone.Store(true)
+	if imported, _ := res["imported"].(bool); !imported {
+		return
+	}
+	if dir, err := config.DataDir(); err == nil {
+		record := map[string]any{"source": settingsImportSource, "imported_at": time.Now().Unix()}
+		if b, e := json.MarshalIndent(record, "", "  "); e == nil {
+			_ = os.WriteFile(filepath.Join(dir, "settings_imported.json"), b, 0o644)
+		}
+	}
+}
+
+// settingsJSON 发送控制面 HTTP 请求并解析 JSON 对象（调用方确保 server 已运行）。
+func (m *Manager) settingsJSON(method, path string, body any) (map[string]any, error) {
+	status, raw, err := m.request(method, path, body, 10*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("Agent 配置请求失败: %w", err)
+	}
+	if status < 200 || status >= 300 {
+		snippet := strings.TrimSpace(string(raw))
+		if r := []rune(snippet); len(r) > 300 {
+			snippet = string(r[:300])
+		}
+		return nil, fmt.Errorf("Agent 配置接口 HTTP %d %s: %s", status, path, snippet)
+	}
+	if len(raw) == 0 {
+		return map[string]any{}, nil
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("解析 Agent 配置响应失败: %w", err)
+	}
+	return out, nil
+}
+
+func parseWorkdirsResponse(res map[string]any) []config.WorkDirEntry {
+	out := []config.WorkDirEntry{}
+	arr, _ := res["workdirs"].([]any)
+	for _, item := range arr {
+		obj, _ := item.(map[string]any)
+		if obj == nil {
+			continue
+		}
+		path, _ := obj["path"].(string)
+		if strings.TrimSpace(path) == "" {
+			continue
+		}
+		isDefault, _ := obj["is_default"].(bool)
+		out = append(out, config.WorkDirEntry{Path: path, IsDefault: isDefault})
+	}
+	return out
+}
+
+func (m *Manager) fetchWorkdirs() ([]config.WorkDirEntry, error) {
+	res, err := m.settingsJSON(http.MethodGet, "/v1/settings/workdirs", nil)
+	if err != nil {
+		return nil, err
+	}
+	return parseWorkdirsResponse(res), nil
+}
+
+func (m *Manager) defaultWorkdirFromServer() (string, error) {
+	dirs, err := m.fetchWorkdirs()
+	if err != nil {
+		return "", err
+	}
+	for _, d := range dirs {
+		if d.IsDefault {
+			return d.Path, nil
+		}
+	}
+	if len(dirs) > 0 {
+		return dirs[0].Path, nil
+	}
+	return "", nil
+}
+
+// DefaultWorkdir 读取服务端默认工作目录（不再读 config.json）。
+func (m *Manager) DefaultWorkdir() (string, error) {
+	if err := m.EnsureServer(); err != nil {
+		return "", err
+	}
+	return m.defaultWorkdirFromServer()
 }
 
 func (m *Manager) CreateWorkspace(path, clientID string) (Info, error) {
@@ -359,6 +586,9 @@ func (m *Manager) Subscribe(workspaceID, clientID string) error {
 		return fmt.Errorf("workspace 为空")
 	}
 	m.mu.Lock()
+	if m.active == "" {
+		m.active = workspaceID
+	}
 	if s := m.sessions[workspaceID]; s != nil {
 		m.mu.Unlock()
 		return nil
@@ -401,9 +631,18 @@ func (m *Manager) stopInternal(reason string) {
 	started := m.childStarted
 	m.child = nil
 	m.childDone = nil
+	leaseID := ""
+	if isExitReason(reason) {
+		leaseID = m.leaseClientID
+		m.leaseClientID = ""
+		if m.leaseStop != nil {
+			close(m.leaseStop)
+			m.leaseStop = nil
+		}
+	}
 	m.mu.Unlock()
 
-	clientIDs := make([]string, 0, len(sessions))
+	clientIDs := make([]string, 0, len(sessions)+1)
 	seen := map[string]bool{}
 	for _, s := range sessions {
 		if s.cancel != nil {
@@ -413,6 +652,10 @@ func (m *Manager) stopInternal(reason string) {
 			seen[s.ClientID] = true
 			clientIDs = append(clientIDs, s.ClientID)
 		}
+	}
+	// 桌面端租约 client_id 也一并注销（DELETE /v1/clients/{id} 同时释放租约）
+	if leaseID != "" && !seen[leaseID] {
+		clientIDs = append(clientIDs, leaseID)
 	}
 	if isExitReason(reason) {
 		m.gracefulExit(reason, child, done, started, clientIDs)
@@ -498,12 +741,8 @@ func (m *Manager) killOwnedChild(child *exec.Cmd, done chan struct{}, started ti
 	}
 }
 
-func (m *Manager) spawn(agentPath, workdir string) error {
-	args := []string{"server"}
-	if strings.TrimSpace(workdir) != "" {
-		args = append(args, "--cwd", workdir)
-	}
-	cmd := exec.Command(agentPath, args...)
+func (m *Manager) spawn(agentPath string) error {
+	cmd := exec.Command(agentPath, "server")
 	platform.ConfigureHidden(cmd)
 	env := os.Environ()
 	env = append(env, "ADM_DESKTOP_LOG="+logging.Path())
@@ -885,43 +1124,6 @@ func (m *Manager) GetProviders() ([]map[string]any, error) {
 		return nil, err
 	}
 	return arr, nil
-}
-
-func (m *Manager) applyStartupConfig() {
-	settings, err := config.LoadSettings()
-	if err != nil {
-		return
-	}
-	provider, model := "admAgent", "adm-models"
-	vision := config.NormalizeVisionModel(settings.AgentVisionModel)
-	if p, mo, ok := strings.Cut(vision, "/"); ok && p != "" && mo != "" {
-		provider, model = p, mo
-	}
-	patch := map[string]any{
-		"agent_vision_model": map[string]any{"provider": provider, "model": model},
-		"agent_proxy":        settings.AgentProxy,
-		"options": map[string]any{
-			"bash_allow_all":      settings.AgentAllowAllTools,
-			"auto_lsp":            derefBool(settings.AgentLSPEnabled, true),
-			"project_memory_sync": derefBool(settings.AgentProjectMemorySync, true),
-		},
-	}
-	if err := m.ApplyDesktopConfig(patch); err != nil {
-		logging.Warnf("desktop.config", "desktop.config.sync_failed", "sync desktop config failed", map[string]any{"err": err.Error()})
-	}
-	if err := m.ApplyBrowserConfig(map[string]any{
-		"enabled":  derefBool(settings.AgentBrowserEnabled, false),
-		"headless": derefBool(settings.AgentBrowserHeadless, true),
-	}); err != nil {
-		logging.Warnf("desktop.config", "desktop.browser.sync_failed", "sync browser config failed", map[string]any{"err": err.Error()})
-	}
-}
-
-func derefBool(v *bool, fallback bool) bool {
-	if v == nil {
-		return fallback
-	}
-	return *v
 }
 
 func (m *Manager) runConfigMigrateLegacy() {

@@ -1,5 +1,7 @@
 # ADM-Go 开发方案（Wails v3 桌面端 1:1 复刻）
 
+> **2026-12 后续变更（配置服务端化，已落地）**：ADM-Go 配置并入全局 `admAgent.json.desktop`，读写统一走服务端 `/v1/settings*` / `/v1/settings/workdirs*`（与 ADM 共享一份配置）；本地 `config.json` 只读且仅用于首次升级 `POST /v1/settings/import`（`source:"adm-go"`，幂等），不再写入。`SettingsService` 仅保留 `DeleteLlamaCpp` / 本机 `SetDebugLogging`；`load_settings`/`save_settings`/workdir/set_agent_model_sync_pending/adopt_agent_model_settings 桥接 case 与 `config.go` 写盘/工作目录辅助已删除。`main.go` 启动后台 `WarmDaemon`（`ensure_agent_server` + 15s `PUT /v1/clients/{id}/lease` 续租 + 首次导入），退出时注销租约；spawn 不传 `--cwd`、不建默认 workspace。前端经 `src/settings.js` 访问设置，启动顺序与错误横幅见 `doc/frontend-architecture.md`。
+
 > 状态：**待审核**（v0.1，2026-12-06）
 > 目标仓库：`F:/trae/adm/adm-go`（独立 Git 仓库）
 > 参考基线：ADM `v0.8.7`（Tauri `2.11.5` + Rust + 原生 HTML/CSS/JS）
@@ -103,7 +105,7 @@ Agent 视图内部模块（全部需要行为对齐）：
 | `pages/index.rs` | 系统信息、更新检查、llama.cpp 下载、VC++/Vulkan 预检、应用自升级 | 8 |
 | `pages/model_list.rs` | 远程清单/缓存、本地扫描、下载、启动/停止、崩溃监控 | 12 |
 | `pages/docker_model.rs` | Docker 环境/镜像/任务/容器生命周期 | 10 |
-| `pages/settings.rs` | `config.json` 读写、版本号、删除 llama.cpp | 6 |
+| `pages/settings.rs` | 版本号、删除 llama.cpp（旧 `config.json` 读写命令已删） | 4 |
 | `pages/agent.rs` | 工作区、云端模型、MCP、Agent sidecar、HTTP/SSE、附件、剪贴板、日志、项目记忆、LSP、诊断 | 40+ |
 | `pages/ilink.rs` | 微信 iLink Bot 登录/桥接/跟随 | 9 |
 | `pages/skills.rs` | 技能商店、ZIP 校验/安装/卸载/列表 | 5 |
@@ -139,7 +141,7 @@ Agent 视图内部模块（全部需要行为对齐）：
 | 内容 | Windows | macOS / Linux |
 | --- | --- | --- |
 | 数据根目录 | 可执行文件目录（`get_data_dir` 回退 exe 目录）；exe 目录不可写时回退 `%LOCALAPPDATA%\ADM-Go`（机器级安装 / MSIX） | `~/Library/Application Support/com.adm.admgo`（macOS） / `~/.local/share/com.adm.admgo`（Linux） |
-| `config.json` | `<数据根>/config.json` | 同左 |
+| `config.json` | `<数据根>/config.json`（仅旧版导入只读） | 同左 |
 | 模型 | `<数据根>/models` | 同左 |
 | llama.cpp | `<base_dir>/llamacpp` | 同左 |
 | 更新包 | `<数据根>/updates`（失败回退 `<base_dir>/updates`） | 同左 |
@@ -276,9 +278,9 @@ adm-go/
 
 - `frontend/dist/` 是 `../src` 的只读镜像 + 生成绑定，**禁止手改**；需要改页面时改上游 ADM，再同步；
 - `web/` 是唯一允许写前端代码的地方；
-- `sync-frontend.mjs`：清空 `frontend/dist`（保留目录本身），递归复制 `index.html`、`i18n.js`、`types.d.ts`、`views/**`、`vendor/**`，再把 `web/*` 复制到 `frontend/dist/` 根目录（`/tauri-compat.js`、`/bridge-commands.js`），生成 `.mirror.json`（每个文件 SHA-256 + 上游提交号）；
+- `sync-frontend.mjs`：清空 `frontend/dist`（保留目录本身），自动递归复制上游 `src/` 的全部顶层条目（`index.html`、`i18n.js`、`settings.js`、`types.d.ts`、`views/**`、`vendor/**`；新增顶层模块无需手工登记），再把 `web/*` 复制到 `frontend/dist/` 根目录（`/tauri-compat.js`、`/bridge-commands.js`），生成 `.mirror.json`（每个文件 SHA-256 + 上游提交号）；
 - Wails 绑定生成到 `frontend/dist/bindings`，因此静态资产目录同时包含页面与 bindings；
-- CI 执行 `node scripts/verify-frontend.mjs`，上游变更未同步则失败。
+- CI 执行 `node scripts/verify-frontend.mjs`，同时校验镜像 manifest 与上游 `src/` 全量文件哈希；漏镜像 / 未同步（如漏顶层模块）均失败。
 
 ### 4.2 入口注入
 
@@ -447,7 +449,7 @@ adm-go/
 | Service | 职责 | 绑定方法（对应旧命令见附录 A） |
 | --- | --- | --- |
 | `SystemService` | 系统信息、版本、平台、路径、插件替代、GDI/剪贴板文本 | `GetSystemInfo`、`GetAppVersion`、`GetDesktopRuntimeVersion`、`GetLlamaCppVersion`、`CheckVCRedist`、`CheckLlamaCppRuntime`、`GetPlatformOS/Arch`、`CheckGitRepo`、`IsDirectory`、`PickWorkdirFolder`、`OpenURL`、`RevealInDir`、`GetHwinfo`、`PickFile`、`ClipboardReadText/WriteText` |
-| `SettingsService` | `config.json` 读写、删除 llama.cpp、调试开关 | `LoadSettings`、`SaveSettings`、`DeleteLlamaCpp`、`SetDebugLogging` |
+| `SettingsService` | 删除 llama.cpp、本机调试开关（配置读写已迁到服务端 `/v1/settings*`） | `DeleteLlamaCpp`、`SetDebugLogging` |
 | `ModelService` | 清单/缓存/扫描/下载/启动/停止/状态 | 附录 A `model_list::*` |
 | `DockerService` | Docker 环境/镜像/任务/容器 | 附录 A `docker_model::*` |
 | `AgentService` | 工作区、sidecar、HTTP/SSE、项目记忆、LSP | 附录 A `agent::*`（云端/MCP 除外） |
@@ -567,7 +569,7 @@ adm-go/
 1. 单飞锁 `agent_start_lock`；
 2. 首次执行 `admAgent config migrate-legacy`（`ADMAGENT_GLOBAL_DATA` 指向配置目录），再做 `config check --json`，需要则 `config restore`；
 3. 若默认传输已有健康 server：直接复用，不 spawn；
-4. 否则 spawn：`admAgent server [--cwd <workdir>]`，注入：
+4. 否则 spawn：`admAgent server`（不传 `--cwd`、不建默认 workspace；`ensure_agent_server` 持有租约），注入：
    - `ADM_DESKTOP_LOG=<桌面日志路径>`；
    - 非 Windows：`ADMAGENT_GLOBAL_DATA=<~/.config/admAgent>`；
    - Windows：子进程 cwd = 二进制目录；macOS/Linux：cwd = 数据目录；

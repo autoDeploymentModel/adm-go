@@ -93,35 +93,8 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 	case "export_diagnostics":
 		return b.agent.ExportDiagnostics(str(args, "out"), boolArg(args, "includeSensitive"), str(args, "since"))
 
-	case "load_settings":
-		return b.settings.LoadSettings()
-	case "save_settings":
-		// settings 缺失时不能解码成零值 Settings 后整份写盘：那会把
-		// agent_workdirs 等工作目录配置清空（前端必须按 { settings } 传参）。
-		if args["settings"] == nil {
-			return nil, fmt.Errorf("save_settings: missing settings")
-		}
-		var settings config.Settings
-		if err := decode(args["settings"], &settings); err != nil {
-			return nil, err
-		}
-		return b.settings.SaveSettings(settings)
 	case "set_debug_logging":
 		return nil, b.settings.SetDebugLogging(boolArg(args, "enabled"))
-	case "get_agent_workdir":
-		return b.settings.GetAgentWorkdir()
-	case "set_agent_workdir":
-		return nil, b.settings.SetAgentWorkdir(str(args, "workdir"))
-	case "get_workdirs":
-		return b.settings.GetWorkdirs()
-	case "add_workdir":
-		return b.settings.AddWorkdir(str(args, "path"))
-	case "remove_workdir":
-		return b.settings.RemoveWorkdir(str(args, "path"))
-	case "set_default_workdir":
-		return b.settings.SetDefaultWorkdir(str(args, "path"))
-	case "validate_workdirs":
-		return b.settings.ValidateWorkdirs()
 
 	case "scan_local_models":
 		return b.models.ScanLocalModels()
@@ -186,6 +159,8 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 		return b.agent.CheckAdmAgent(), nil
 	case "get_adm_agent_version":
 		return b.agent.GetAdmAgentVersion()
+	case "ensure_agent_server":
+		return b.agent.EnsureAgentServer()
 	case "start_agent_server":
 		return b.agent.StartAgentServer(str(args, "clientId"))
 	case "stop_agent_server":
@@ -212,14 +187,6 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 			}
 		}
 		return nil, b.agent.UpdateProjectMemory(str(args, "workspaceId"), anchors)
-	case "set_agent_model_sync_pending":
-		return nil, b.agent.SetAgentModelSyncPending(boolArg(args, "pending"))
-	case "adopt_agent_model_settings":
-		m := map[string]any{}
-		if v, ok := args["modelCfg"].(map[string]any); ok {
-			m = v
-		}
-		return nil, b.agent.AdoptAgentModelSettings(str(args, "providerKey"), m)
 	case "agent_lsp_fix_targets":
 		return b.agent.AgentLspFixTargets(), nil
 	case "agent_lsp_fix":

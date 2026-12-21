@@ -83,13 +83,15 @@ func main() {
 	})
 
 	agentManager := agent.NewManager()
+	// 后台预热 admAgent daemon：确保 server 常驻 + 租约 + 首次导入旧 config.json
+	agentManager.WarmDaemon()
 	systemSvc := service.NewSystemService(agentManager)
-	settingsSvc := service.NewSettingsService(agentManager)
+	settingsSvc := service.NewSettingsService()
 	modelSvc := service.NewModelService()
 	dockerSvc := service.NewDockerService()
 	agentSvc := service.NewAgentService(agentManager)
 	ilinkSvc := service.NewILinkService(agentManager)
-	skillSvc := service.NewSkillService()
+	skillSvc := service.NewSkillService(agentManager)
 	logSvc := service.NewLogService()
 	updateSvc := service.NewUpdateService()
 	attachmentSvc := service.NewAttachmentService()

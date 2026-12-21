@@ -76,10 +76,8 @@ func InitAt(path string) error {
 		return err
 	}
 	defaultLogger = l
-	settings, err := config.LoadSettings()
-	if err == nil {
-		l.debugEnabled = settings.DebugLogging
-	}
+	// 调试日志开关由 daemon ensure 后从 GET /v1/settings 读取（不再读 config.json）；
+	// 启动先按默认关。
 	return nil
 }
 

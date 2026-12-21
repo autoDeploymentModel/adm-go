@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
-const upstreamSrc = path.resolve(root, "..", "src");
+const upstreamSrc = process.env.ADM_GO_UPSTREAM_SRC
+  ? path.resolve(process.env.ADM_GO_UPSTREAM_SRC)
+  : path.resolve(root, "..", "src");
 const dest = path.join(root, "frontend", "dist");
 const manifestPath = path.join(dest, ".mirror.json");
 
@@ -21,6 +23,24 @@ const problems = [];
 
 function hash(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+// 上游 src/ 每个文件都必须在镜像里且哈希一致：sync-frontend 漏登记顶层新文件
+// （如 settings.js）时这里直接判漂移，而不是只校验镜像内部 manifest。
+function walkUpstream(dir, base) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    const p = path.join(dir, entry.name);
+    const rel = path.relative(base, p).split(path.sep).join("/");
+    if (entry.isDirectory()) {
+      walkUpstream(p, base);
+      continue;
+    }
+    const mirrored = path.join(dest, rel);
+    if (!fs.existsSync(mirrored) || hash(mirrored) !== hash(p)) {
+      problems.push(rel + " (upstream)");
+    }
+  }
 }
 
 function walk(dir, base) {
@@ -38,6 +58,9 @@ for (const rel of Object.keys(manifest.files)) {
   if (!fs.existsSync(path.join(dest, rel)) && !rel.startsWith("bindings/")) {
     problems.push(rel);
   }
+}
+if (fs.existsSync(upstreamSrc)) {
+  walkUpstream(upstreamSrc, upstreamSrc);
 }
 
 if (problems.length) {
