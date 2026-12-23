@@ -123,6 +123,62 @@ func TestBridgeUnknownCommand(t *testing.T) {
 	}
 }
 
+func TestUninstallSkillGlobalDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	local := filepath.Join(home, "localappdata")
+	t.Setenv("LOCALAPPDATA", local)
+
+	primary := filepath.Join(local, "admAgent", "skills", "officecli")
+	claude := filepath.Join(home, ".claude", "skills", "officecli")
+	agents := filepath.Join(home, ".agents", "skills", "officecli")
+	for _, dir := range []string{primary, claude, agents} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+	}
+	if err := uninstallSkillDir("officecli", "global", ""); err != nil {
+		t.Fatalf("uninstallSkillDir: %v", err)
+	}
+	for _, dir := range []string{primary, claude, agents} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("skill dir should be removed: %s", dir)
+		}
+	}
+	if err := uninstallSkillDir("officecli", "global", ""); err == nil {
+		t.Fatal("second uninstall should fail")
+	}
+
+	workdir := t.TempDir()
+	proj := filepath.Join(workdir, ".agents", "skills", "officecli")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := uninstallSkillDir("officecli", "project", workdir); err != nil {
+		t.Fatalf("uninstallSkillDir project: %v", err)
+	}
+	if _, err := os.Stat(proj); !os.IsNotExist(err) {
+		t.Fatalf("project skill dir should be removed: %s", proj)
+	}
+}
+
+func TestOpenSkillDirInvalidInputs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "localappdata"))
+	if err := openSkillDir("missing-skill", "global", ""); err == nil {
+		t.Fatal("openSkillDir should fail for missing skill")
+	}
+	if err := openSkillDir("missing-skill", "project", ""); err == nil {
+		t.Fatal("openSkillDir project should fail without workdir")
+	}
+	if err := openSkillDir("bad name", "global", ""); err == nil {
+		t.Fatal("openSkillDir should reject invalid name")
+	}
+}
+
 func TestCloudProviderView(t *testing.T) {
 
 	item := map[string]any{

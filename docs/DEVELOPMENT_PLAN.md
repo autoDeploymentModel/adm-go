@@ -150,7 +150,7 @@ Agent 视图内部模块（全部需要行为对齐）：
 | 服务端日志 | `%LOCALAPPDATA%\admAgent\log\admAgent.jsonl` | `~/.cache/admAgent/admAgent.jsonl` |
 | admAgent 二进制 | 主程序同目录 `admAgent.exe` | `ADM.app/Contents/MacOS/admAgent` / `/usr/bin/admAgent` / AppImage `usr/bin` |
 | admAgent 配置 | `%LOCALAPPDATA%\admAgent\admAgent.json` | `~/.config/admAgent/admAgent.json` |
-| 全局技能 | `%LOCALAPPDATA%\admAgent\skills` + `~/.agents/skills` + `~/.claude/skills` | `~/.config/admAgent/skills` + `~/.agents/skills` + `~/.claude/skills` |
+| 全局技能 | `%LOCALAPPDATA%\admAgent\skills` + `~/.agents/skills` + `~/.claude/skills` | `${XDG_CONFIG_HOME:-~/.config}/admAgent/skills` + `~/.agents/skills` + `~/.claude/skills` |
 | 项目技能 | `<workdir>/.agents/skills` | 同左 |
 | 微信凭据 | `<数据根>/wechatbot_credentials.json` | 同左 |
 | 项目记忆 | `{workspace data_dir}/project_memory.json` | 同左 |
@@ -651,7 +651,7 @@ adm-go/
   - 同一 `base|key` 去重由前端做，Go 只发请求。
 - **MCP**：`list/add/update/delete_mcp_server` 走 `/v1/config/mcp`；字段 `name/type/command/args/env/url/headers/timeout/disabled`；保存后提示重启 Agent。
 - **LSP**：前端已改为服务端状态驱动；`agent_lsp_fix` / `agent_lsp_fix_targets` 已删除，统一走 `POST /v1/lsp/fix` + 轮询 `/v1/lsp/jobs/{id}`（通过 `agent_http_request`）。
-- **LSP 开关**：`agent_lsp_enabled` 存 `config.json`，通过 `/v1/config/desktop` 的 `options.auto_lsp` 同步；`None` 视为开启（与 ADM 同步）。
+- **LSP 开关**：`agent_lsp_enabled` 存 `config.json`，通过 `/v1/config/desktop` 的 `options.auto_lsp` 同步；`None` 视为关闭（与 ADM 同步）。
 - **项目记忆**：
   - 读：先 `GET /v1/workspaces/{id}` 取 `data_dir`，再读 `project_memory.json`；不存在/非法返回 `[]`；
   - 写：前端提交完整 anchor 数组；Go 过滤非法条目、按 `kind:value` 去重、补 `key/updated_at`，原子写 `.tmp + rename`；
@@ -695,12 +695,13 @@ adm-go/
 ### 5.10 技能（`SkillService`）
 
 - 商店：`GET https://adm.tuduoduo.top/skills.json`；
-- 全局目录：Windows `%LOCALAPPDATA%\admAgent\skills`，macOS/Linux `~/.config/admAgent/skills`；兼容 `~/.agents/skills`、`~/.claude/skills`；
+- 全局目录：Windows `%LOCALAPPDATA%\admAgent\skills`，macOS/Linux `${XDG_CONFIG_HOME:-~/.config}/admAgent/skills`（`XDG_CONFIG_HOME` 非空时优先，与服务端 `home.Config()` 的发现路径一致）；兼容 `~/.agents/skills`、`~/.claude/skills`；**为什么**：macOS 上 Rust `dirs::config_dir()` 返回 `~/Library/Application Support`，与服务端配置目录和 ADM-Go 默认安装目录不一致，两端统一按 `~/.config/admAgent/skills` 解析；但服务端目录跟随 `XDG_CONFIG_HOME`，桌面端若硬编码 `~/.config`，设置了该变量的 Linux/macOS 用户从桌面端安装的技能服务端扫描不到，所以两端都要先读 `XDG_CONFIG_HOME`；
 - 项目目录：`<workdir>/.agents/skills`；
 - ZIP 校验规则 1–6（与 `skill-development.md §4.3` 一致）：有效 zip、顶层目录/根级 `SKILL.md`、路径穿越（zip-slip）拒绝、大小限制、名称与 frontmatter `name` 一致、文件数量/大小限制；
 - 安装：下载 zip → 校验 → 解压/包一层目录 → 删除 zip；
 - 本地上传：文件选择器（Wails Dialog）→ 同上；
-- 卸载：按来源删除全局/项目目录；
+- 卸载：按来源删除全局/项目目录；卸载全局时必须遍历全部全局目录（主目录 + `~/.agents/skills` + `~/.claude/skills`），与 `list_installed_skills` / 服务端发现集合一致，同名目录全部删除，全部不存在才报「未找到技能」；**为什么**：兼容目录里的技能会被列出和加载，若只删主目录会报未找到，或多次点击才能删净；
+- 打开目录：`open_skill_dir` 按来源定位技能目录并用系统文件管理器打开（全局按同一组目录取首个存在目录，项目查 `<workdir>/.agents/skills`）；内置技能无磁盘目录，前端不显示「打开目录」按钮；
 - `list_installed_skills`：扫描目录，返回 `{id,name,label,description,source,user_invocable,path,...}`；
 - 错误前缀 `[skill:<code>]` 保持，前端据此分类 `invalid/...`；
 - 安装/卸载后 `notifySkillsReload` 调 Agent `/skills/reload`（现有逻辑）。
@@ -758,7 +759,7 @@ adm-go/
 | `agent_vision_model` | string | `""` | `provider/model`，空 = 内置 |
 | `agent_proxy` | object | `{enabled:false,url:""}` | 仅 admAgent 使用 |
 | `agent_allow_all_tools` | bool | `false` | `options.bash_allow_all` |
-| `agent_lsp_enabled` | bool? | null（按开启） | `options.auto_lsp` |
+| `agent_lsp_enabled` | bool? | null（按关闭） | `options.auto_lsp` |
 | `agent_project_memory_sync` | bool? | null（按开启） | `options.project_memory_sync` |
 | `agent_model_sync_pending` | bool | `false` | 模型配置待推送 |
 

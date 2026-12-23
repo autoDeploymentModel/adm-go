@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"admgo/internal/platform"
 )
 
 const maxSkillZipBytes = 50 * 1024 * 1024
@@ -218,32 +220,94 @@ func uninstallSkillDir(skillName, target, workdir string) error {
 	if !validSkillName(skillName) {
 		return fmt.Errorf("非法技能名: %s", skillName)
 	}
-	root, err := skillTargetRoot(target, workdir)
+	roots, err := skillDirsForTarget(target, workdir)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(root, skillName)
-	if _, err := os.Stat(dir); err != nil {
+	removed := false
+	for _, root := range roots {
+		dir := filepath.Join(root, skillName)
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+		removed = true
+	}
+	if !removed {
 		return fmt.Errorf("未找到技能「%s」", skillName)
 	}
-	return os.RemoveAll(dir)
+	return nil
+}
+
+func openSkillDir(skillName, target, workdir string) error {
+	if !validSkillName(skillName) {
+		return fmt.Errorf("非法技能名: %s", skillName)
+	}
+	roots, err := skillDirsForTarget(target, workdir)
+	if err != nil {
+		return err
+	}
+	for _, root := range roots {
+		dir := filepath.Join(root, skillName)
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			return platform.OpenPath(dir)
+		}
+	}
+	return fmt.Errorf("未找到技能目录「%s」", skillName)
+}
+
+func skillDirsForTarget(target, workdir string) ([]string, error) {
+	switch target {
+	case "global", "user":
+		return globalSkillDirs(), nil
+	case "project":
+		if strings.TrimSpace(workdir) == "" {
+			return nil, fmt.Errorf("未配置项目工作目录，无法定位当前项目技能目录")
+		}
+		return []string{filepath.Join(workdir, ".agents", "skills")}, nil
+	default:
+		return nil, fmt.Errorf("无效的安装位置: %s", target)
+	}
+}
+
+func primaryGlobalSkillDir() (string, error) {
+	if runtimeIsWindows() {
+		base := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+		if base == "" {
+			return "", fmt.Errorf("无法确定全局技能目录")
+		}
+		return filepath.Join(base, "admAgent", "skills"), nil
+	}
+	if base := os.Getenv("XDG_CONFIG_HOME"); base != "" {
+		return filepath.Join(base, "admAgent", "skills"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("无法确定全局技能目录")
+	}
+	return filepath.Join(home, ".config", "admAgent", "skills"), nil
+}
+
+func globalSkillDirs() []string {
+	dirs := []string{}
+	if primary, err := primaryGlobalSkillDir(); err == nil {
+		dirs = append(dirs, primary)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs,
+			filepath.Join(home, ".agents", "skills"),
+			filepath.Join(home, ".claude", "skills"),
+		)
+	}
+	return dirs
 }
 
 func skillTargetRoot(target, workdir string) (string, error) {
 	switch target {
 	case "global", "user":
-		if runtimeIsWindows() {
-			base := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
-			if base == "" {
-				return "", fmt.Errorf("无法确定全局技能目录")
-			}
-			return filepath.Join(base, "admAgent", "skills"), nil
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("无法确定全局技能目录")
-		}
-		return filepath.Join(home, ".config", "admAgent", "skills"), nil
+		return primaryGlobalSkillDir()
 	case "project":
 		if strings.TrimSpace(workdir) == "" {
 			return "", fmt.Errorf("未配置项目工作目录，无法安装到当前项目")

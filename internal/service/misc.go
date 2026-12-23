@@ -105,20 +105,8 @@ func (s *SkillService) ListInstalledSkills() ([]InstalledSkill, error) {
 		source string
 		path   string
 	}{}
-	if runtime.GOOS == "windows" {
-		if base := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); base != "" {
-			dirs = append(dirs, struct{ source, path string }{"user", filepath.Join(base, "admAgent", "skills")})
-		}
-	} else {
-		if home, err := os.UserHomeDir(); err == nil {
-			dirs = append(dirs, struct{ source, path string }{"user", filepath.Join(home, ".config", "admAgent", "skills")})
-		}
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs,
-			struct{ source, path string }{"user", filepath.Join(home, ".agents", "skills")},
-			struct{ source, path string }{"user", filepath.Join(home, ".claude", "skills")},
-		)
+	for _, path := range globalSkillDirs() {
+		dirs = append(dirs, struct{ source, path string }{"user", path})
 	}
 	if wd := s.projectWorkdir(); wd != "" {
 		dirs = append(dirs, struct{ source, path string }{"project", filepath.Join(wd, ".agents", "skills")})
@@ -168,6 +156,10 @@ func (s *SkillService) InstallSkillFromZip(zipPath, target string, overwrite boo
 
 func (s *SkillService) UninstallSkill(skillName, target string) error {
 	return uninstallSkillDir(skillName, target, s.projectWorkdir())
+}
+
+func (s *SkillService) OpenSkillDir(skillName, target string) error {
+	return openSkillDir(skillName, target, s.projectWorkdir())
 }
 
 type LogService struct{}

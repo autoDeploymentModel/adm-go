@@ -255,6 +255,8 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 		return b.skills.InstallSkillFromZip(str(args, "zipPath"), str(args, "target"), boolArg(args, "overwrite"))
 	case "uninstall_skill":
 		return nil, b.skills.UninstallSkill(str(args, "skillName"), str(args, "target"))
+	case "open_skill_dir":
+		return nil, b.skills.OpenSkillDir(str(args, "skillName"), str(args, "target"))
 
 	case "agent_debug_log":
 		b.logs.DebugLog(str(args, "line"))
