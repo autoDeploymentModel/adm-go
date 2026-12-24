@@ -159,6 +159,10 @@ func main() {
 		MinHeight:       800,
 		InitialPosition: application.WindowCentered,
 		URL:             "/",
+		Frameless:       runtime.GOOS != "darwin",
+		Mac: application.MacWindow{
+			TitleBar: application.MacTitleBarHiddenInset,
+		},
 	})
 
 	menu := app.Menu.New()
