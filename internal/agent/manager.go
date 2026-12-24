@@ -422,6 +422,17 @@ func (m *Manager) importLegacyConfig() {
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
 	}
+	hasLegacyAgentFields := false
+	for _, key := range []string{"agent_workdirs", "agent_default_provider", "agent_vision_model", "agent_allow_all_tools", "agent_proxy", "agent_lsp_enabled", "agent_project_memory_sync", "agent_browser_enabled", "agent_browser_headless"} {
+		if _, ok := cfg[key]; ok {
+			hasLegacyAgentFields = true
+			break
+		}
+	}
+	if !hasLegacyAgentFields {
+		m.importDone.Store(true)
+		return
+	}
 	res, err := m.settingsJSON(http.MethodPost, "/v1/settings/import", map[string]any{
 		"source": settingsImportSource,
 		"config": cfg,

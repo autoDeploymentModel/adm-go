@@ -1,6 +1,6 @@
 # ADM-Go 开发方案（Wails v3 桌面端 1:1 复刻）
 
-> **2026-12 后续变更（配置服务端化，已落地）**：ADM-Go 配置并入全局 `admAgent.json.desktop`，读写统一走服务端 `/v1/settings*` / `/v1/settings/workdirs*`（与 ADM 共享一份配置）；本地 `config.json` 只读且仅用于首次升级 `POST /v1/settings/import`（`source:"adm-go"`，幂等），不再写入。`SettingsService` 仅保留 `DeleteLlamaCpp` / 本机 `SetDebugLogging`；`load_settings`/`save_settings`/workdir/set_agent_model_sync_pending/adopt_agent_model_settings 桥接 case 与 `config.go` 写盘/工作目录辅助已删除。`main.go` 启动后台 `WarmDaemon`（`ensure_agent_server` + 15s `PUT /v1/clients/{id}/lease` 续租 + 首次导入），退出时注销租约；spawn 不传 `--cwd`、不建默认 workspace。前端经 `src/settings.js` 访问设置，启动顺序与错误横幅见 `doc/desktop/frontend-architecture.md`。
+> **2026-12 后续变更（页面分工，已落地）**：Agent / 统计 / 技能管理 / 云端模型继续走 admAgent 服务端 API；首页 / 设置改为桌面端配置并保存到 `config.json`（`load_settings` / `save_settings`，字段 `launch_params` / `theme` / `language`，缺省 `ctx_size=128000`、`theme="vscode"`、`language="zh"`；未知旧字段保留），唯一例外是设置 → 网络代理仍走服务端 `PATCH /v1/settings` 的 `agent.proxy`。`SettingsService` 恢复 `LoadSettings` / `SaveSettings` 并保留本机 `SetDebugLogging`；工作目录、Agent 开关、模型、调试日志、技能映射等仍走 `/v1/settings*`。`main.go` 后台 `WarmDaemon` 保留，但仅当 `config.json` 仍含旧 Agent 字段时才 `POST /v1/settings/import`（`source:"adm-go"`，幂等）。前端共享 `src/settings.js`：`loadDesktopSettings` / `patchDesktopSettings` 走桌面 IPC，`loadSettings` / `patchSettings` 走服务端；启动顺序与错误横幅见 `doc/desktop/frontend-architecture.md`。
 
 > 状态：**待审核**（v0.1，2026-12-06）
 > 目标仓库：`F:/trae/adm/adm-go`（独立 Git 仓库）
@@ -32,7 +32,7 @@
 
 | 维度 | 要求 |
 | --- | --- |
-| 页面 | 5 个视图（`#/list` / `#/agent` / `#/settings` / `#/cloud` / `#/skills`）+ 壳层；路由、DOM id/class、布局、主题、中英文案保持一致 |
+| 页面 | 6 个视图（`#/list` / `#/agent` / `#/settings` / `#/cloud` / `#/skills` / `#/stats`）+ 壳层；路由、DOM id/class、布局、主题、中英文案保持一致 |
 | 交互 | 所有按钮、弹窗、快捷键、拖拽、粘贴、滚动、分页、折叠、确认流程一致 |
 | 状态机 | Agent 多 workspace / 多会话并行、SSE 断线重连、run_complete 兜底、PDF 分批、自动续跑、撤销、压缩、项目记忆等边界行为一致 |
 | 契约 | 命令名、事件名、payload 字段、`config.json` 字段、`admAgent` HTTP 端点与状态码处理、日志 schema 逐字一致 |
@@ -64,7 +64,7 @@
 ### 2.1 技术栈与进程模型
 
 - 桌面端：Tauri 2.11.5 + Rust + 无框架原生 HTML/CSS/JS；`src/` 原样作为 `frontendDist`，无打包工具。
-- 单窗口 SPA + hash 路由；`index.html` 是壳层，动态 `import()` 加载 5 个视图模块。
+- 单窗口 SPA + hash 路由；`index.html` 是壳层，动态 `import()` 加载 6 个视图模块。
 - Agent 视图拆为 `src/views/agent/` 下 26 个子模块，共享 `store.js` 状态池。
 - 进程模型：
   - 桌面主进程：窗口、托盘、更新、模型/Docker/Agent 管理；
@@ -84,6 +84,7 @@
 | `#/settings` | `views/settings.js` | 模型启动参数、多卡模式、外观主题、语言、微信 Bot 绑定/二维码/配对码/活动、网络代理、版本信息、重新安装 llama.cpp、检查更新、关于 | `load/save_settings`、`get_*_version`、`start_ilink_login` 等、`reinstall_llamacpp` |
 | `#/cloud` | `views/cloud_models.js` | 云端 Provider 列表、添加/编辑/删除、Base URL/API Key/模型 ID/上下文/图片能力、`/models` 探测、激活模型、热同步服务端 | `list/add/update/delete_cloud_provider`、`probe_models_endpoint`、`agent_http_request` |
 | `#/skills` | `views/skills.js` | 技能商店/我的技能、搜索、商店安装、本地 ZIP 上传、安装位置（全局/项目）、卸载、查看 SKILL.md、安装来源 | `fetch_skill_store`、`install_skill`、`install_skill_from_zip`、`uninstall_skill`、`list_installed_skills` |
+| `#/stats` | `views/stats.js` | 底部栏「统计」（技能管理右侧）：综合总汇（对话轮次 / 累计用时 / 工具调用 / 估算 Token）、Token 构成条、近 30 天趋势、常用工具 Top 6、按项目列表（排序 / 展开详情）、刷新（`?force=1`）与错误态重试；排序存服务端 `desktop.ui.stats_sort` | `agent_http_request`（`GET /v1/settings`、`GET|PATCH /v1/settings` 的排序写入、`GET /v1/stats/overview`）；无新增命令 |
 | 壳层 | `index.html` | 硬件栏（CPU/内存/GPU 多卡下拉）、底部导航、托盘、单实例、全局更新弹窗、模型生命周期提示、路由拦截、全局错误日志、主题变量 | `get_system_info`、`check_update`、`download_app_update`、`install_app_update`、`get_platform_*` |
 
 Agent 视图内部模块（全部需要行为对齐）：
@@ -105,7 +106,7 @@ Agent 视图内部模块（全部需要行为对齐）：
 | `pages/index.rs` | 系统信息、更新检查、llama.cpp 下载、VC++/Vulkan 预检、应用自升级 | 8 |
 | `pages/model_list.rs` | 远程清单/缓存、本地扫描、下载、启动/停止、崩溃监控 | 12 |
 | `pages/docker_model.rs` | Docker 环境/镜像/任务/容器生命周期 | 10 |
-| `pages/settings.rs` | 版本号、删除 llama.cpp（旧 `config.json` 读写命令已删） | 4 |
+| `pages/settings.rs` | 版本号、桌面 `config.json` 读写（`load_settings` / `save_settings`）；Agent / 统计 / 技能 / 云端模型与代理走服务端 `/v1/settings*` | 5 |
 | `pages/agent.rs` | 工作区、云端模型、MCP、Agent sidecar、HTTP/SSE、附件、剪贴板、日志、项目记忆、LSP、诊断 | 40+ |
 | `pages/ilink.rs` | 微信 iLink Bot 登录/桥接/跟随 | 9 |
 | `pages/skills.rs` | 技能商店、ZIP 校验/安装/卸载/列表 | 5 |
@@ -141,7 +142,7 @@ Agent 视图内部模块（全部需要行为对齐）：
 | 内容 | Windows | macOS / Linux |
 | --- | --- | --- |
 | 数据根目录 | 可执行文件目录（`get_data_dir` 回退 exe 目录）；exe 目录不可写时回退 `%LOCALAPPDATA%\ADM-Go`（机器级安装 / MSIX） | `~/Library/Application Support/com.adm.admgo`（macOS） / `~/.local/share/com.adm.admgo`（Linux） |
-| `config.json` | `<数据根>/config.json`（仅旧版导入只读） | 同左 |
+| `config.json` | `<数据根>/config.json`（首页 / 设置桌面配置：`launch_params` / `theme` / `language`，保留旧字段） | 同左 |
 | 模型 | `<数据根>/models` | 同左 |
 | llama.cpp | `<base_dir>/llamacpp` | 同左 |
 | 更新包 | `<数据根>/updates`（失败回退 `<base_dir>/updates`） | 同左 |
@@ -378,6 +379,8 @@ export async function dispatch(cmd, args) {
 | `start_model` | `{ modelId, params, supportImages, modelFilename }` | `Model.StartModel(a.modelId, a.params, a.supportImages, a.modelFilename ?? null)` |
 | `save_attachment_file` | `{ file_name, base64_content }` | `Attachment.SaveAttachmentFile(a.file_name, a.base64_content)` |
 | `agent_http_request` | `{ method, path, body }` | `Agent.HTTPRequest(a.method, a.path, a.body ?? null)` |
+
+统计页 `#/stats` 不新增桥接命令：数据统一经 `agent_http_request` 调 `GET /v1/stats/overview`（刷新 `?force=1`），排序读写经 `src/settings.js` 的 `/v1/settings`（`desktop.ui.stats_sort`）；服务端聚合、缓存与只读 SQLite 实现均在 `admAgent/`，ADM-Go 只镜像 `src/`。
 | `create_workspace` | `{ path, clientId }` | `Agent.CreateWorkspace(a.path, a.clientId)` |
 
 ### 4.5 插件命令映射
@@ -449,7 +452,7 @@ adm-go/
 | Service | 职责 | 绑定方法（对应旧命令见附录 A） |
 | --- | --- | --- |
 | `SystemService` | 系统信息、版本、平台、路径、插件替代、GDI/剪贴板文本 | `GetSystemInfo`、`GetAppVersion`、`GetDesktopRuntimeVersion`、`GetLlamaCppVersion`、`CheckVCRedist`、`CheckLlamaCppRuntime`、`GetPlatformOS/Arch`、`CheckGitRepo`、`IsDirectory`、`PickWorkdirFolder`、`OpenURL`、`RevealInDir`、`GetHwinfo`、`PickFile`、`ClipboardReadText/WriteText` |
-| `SettingsService` | 删除 llama.cpp、本机调试开关（配置读写已迁到服务端 `/v1/settings*`） | `DeleteLlamaCpp`、`SetDebugLogging` |
+| `SettingsService` | 桌面 `config.json` 读写（`LoadSettings` / `SaveSettings`）、本机调试开关；工作目录等其余配置走服务端 `/v1/settings*` | `LoadSettings`、`SaveSettings`、`SetDebugLogging` |
 | `ModelService` | 清单/缓存/扫描/下载/启动/停止/状态 | 附录 A `model_list::*` |
 | `DockerService` | Docker 环境/镜像/任务/容器 | 附录 A `docker_model::*` |
 | `AgentService` | 工作区、sidecar、HTTP/SSE、项目记忆、LSP | 附录 A `agent::*`（云端/MCP 除外） |
@@ -622,12 +625,12 @@ adm-go/
 
 **配置 API**
 
-- 桌面设置写入 `config.json`；需要同步给 Agent 的字段（vision/proxy/options/local provider）走：
-  - `PATCH /v1/config/desktop`
-  - `PUT /v1/config/model`
-  - `PUT|DELETE /v1/config/providers/*`
+- 桌面设置（`launch_params` / `theme` / `language`）写入 `config.json`，通过 `load_settings` / `save_settings` 读写；读取归一化 `ctx_size<=0/缺失 → 128000`、`theme → "vscode"`、`language → "zh"`，未知/旧字段原样保留，不写代理与 Agent 开关；
+- Agent / 统计 / 技能 / 云端模型与网络代理走服务端 API：
+  - `PATCH /v1/settings`（含 `agent.proxy` 代理例外）与 `/v1/settings/workdirs*`
+  - `GET /v1/stats/overview`
+  - `GET|PUT|DELETE /v1/config/providers/*`
   - `PUT /v1/config/mcp` / `POST /v1/config/mcp/remove`
-- 服务未运行时返回 `agent_sync_error`，下次启动对齐；
 - 不再实现 Rust 的 `update_adm_agent_config` / `ensure_adm_agent_config` / `sync_agent_*` 直写文件逻辑；
 - 备份/损坏恢复/旧路径迁移由 `admAgent config check|restore|migrate-legacy` 负责。
 
@@ -651,11 +654,11 @@ adm-go/
   - 同一 `base|key` 去重由前端做，Go 只发请求。
 - **MCP**：`list/add/update/delete_mcp_server` 走 `/v1/config/mcp`；字段 `name/type/command/args/env/url/headers/timeout/disabled`；保存后提示重启 Agent。
 - **LSP**：前端已改为服务端状态驱动；`agent_lsp_fix` / `agent_lsp_fix_targets` 已删除，统一走 `POST /v1/lsp/fix` + 轮询 `/v1/lsp/jobs/{id}`（通过 `agent_http_request`）。
-- **LSP 开关**：`agent_lsp_enabled` 存 `config.json`，通过 `/v1/config/desktop` 的 `options.auto_lsp` 同步；`None` 视为关闭（与 ADM 同步）。
+- **LSP 开关**：走服务端 `/v1/settings` 的 `agent.lsp_enabled`（与 ADM 一致，默认关闭）。
 - **项目记忆**：
   - 读：先 `GET /v1/workspaces/{id}` 取 `data_dir`，再读 `project_memory.json`；不存在/非法返回 `[]`；
   - 写：前端提交完整 anchor 数组；Go 过滤非法条目、按 `kind:value` 去重、补 `key/updated_at`，原子写 `.tmp + rename`；
-  - `agent_project_memory_sync` 存 `config.json`，通过 `/v1/config/desktop` 的 `options.project_memory_sync` 同步；`None` 视为开启。
+  - `agent_project_memory_sync` 走服务端 `/v1/settings` 的 `agent.project_memory_sync`（与 ADM 一致，默认开启）。
 
 ### 5.8 附件与剪贴板（`AttachmentService` / `SystemService`）
 
@@ -743,29 +746,19 @@ adm-go/
 
 ### 6.1 `config.json`（Settings）
 
-字段与 Rust `Settings` 逐字一致：
+当前只读写首页 / 设置归属字段（与 Rust `DesktopSettings` 一致）；未知/旧字段原样保留：
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `launch_params` | object | `{}` | 见 6.2 |
-| `agent_workdir` | string | `""` | 已弃用，仅兼容读取 |
-| `agent_workdirs` | array | `[]` | `{path,is_default}` |
-| `agent_default_provider` | string | `""` | 默认 Provider |
-| `agent_thinking_enabled` | bool | `true` | 思考开关 |
-| `agent_reasoning_effort` | string | `""` | low/medium/high |
-| `agent_temperature` | number? | null | Agent 采样温度 |
-| `debug_logging` | bool | `false` | Info/Debug 开关 |
-| `language` | string | `""` | zh/en |
-| `agent_vision_model` | string | `""` | `provider/model`，空 = 内置 |
-| `agent_proxy` | object | `{enabled:false,url:""}` | 仅 admAgent 使用 |
-| `agent_allow_all_tools` | bool | `false` | `options.bash_allow_all` |
-| `agent_lsp_enabled` | bool? | null（按关闭） | `options.auto_lsp` |
-| `agent_project_memory_sync` | bool? | null（按开启） | `options.project_memory_sync` |
-| `agent_model_sync_pending` | bool | `false` | 模型配置待推送 |
+| `launch_params` | object | `{ctx_size:128000}` | 见 6.2 |
+| `theme` | string | `"vscode"` | 桌面主题（`localStorage` 仅作首屏缓存） |
+| `language` | string | `"zh"` | `zh` / `en` |
+
+旧版 `agent_*` / `agent_proxy` / `debug_logging` 等字段只在旧配置兼容与 `/v1/settings/import` 迁移时保留，不再由桌面配置链路主动读写；工作目录、Agent 开关、模型、调试日志与技能映射以服务端 `/v1/settings*` 为准。
 
 ### 6.2 `LaunchParams`
 
-`ctx_size`、`port`、`host`、`multi_gpu`、`split_mode`、`tensor_split`、`main_gpu`、`device`、`exclude_integrated`、`reasoning`、`temperature`，默认/序列化行为与 Rust 一致。
+`ctx_size`、`port`、`host`、`multi_gpu`、`split_mode`、`tensor_split`、`main_gpu`、`device`、`exclude_integrated`、`reasoning`、`temperature`，默认/序列化行为与 Rust 一致。`ctx_size` 缺省与归一化为 128000（128K），设置页只提供 128K / 256K / 512K / 1M 下拉；低于 128K 的本地模型进入 Agent 页显示「上下文设置过低，无法正常使用」常驻横幅并禁用发送（`MIN_CONTEXT_WINDOW` 走共享镜像前端）。
 
 ### 6.3 事件
 
@@ -1035,8 +1028,8 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 | `reinstall_llamacpp` | `UpdateService.ReinstallLlamaCpp` | 删目录再安装 |
 | `download_app_update` | `UpdateService.DownloadAppUpdate` | 断点续传 + 进度 |
 | `install_app_update` | `UpdateService.InstallAppUpdate` | NSIS/DMG/deb |
-| `load_settings` | `SettingsService.LoadSettings` | `config.json` |
-| `save_settings` | `SettingsService.SaveSettings` | 写盘 + 按需 PATCH；`args.settings` 缺失直接报错（解码成零值整份写盘会清空 `agent_workdirs` 等工作目录配置） |
+| `load_settings` | `SettingsService.LoadSettings` | 读桌面 `config.json`（`launch_params` / `theme` / `language`；归一化缺省、原样保留未知/旧字段） |
+| `save_settings` | `SettingsService.SaveSettings` | 写桌面 `config.json`（直接写 + Sync，不触发服务端同步）；`args.settings` 缺失直接报错（避免零值覆盖） |
 | `set_debug_logging` | `SettingsService.SetDebugLogging` | 运行时日志级别 |
 | `check_git_repo` | `SystemService.CheckGitRepo` | `git rev-parse` |
 | `is_directory` | `SystemService.IsDirectory` | 粘贴路径判定 |
@@ -1113,7 +1106,7 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 ### D.1 壳层
 
 - [ ] 窗口 1440×800、最小 1440×800、标题 `ADM`
-- [ ] 底部导航 5 个入口与 active 态
+- [ ] 底部导航 6 个入口与 active 态（含「统计」）
 - [ ] 硬件栏 CPU/内存/GPU 多卡下拉/显存/无显卡文案
 - [ ] 启动 3s 静默检查更新；发现新版本静默下载；下载完成弹窗
 - [ ] “稍后再说”“跳过此版本”“查看更新内容”“重试”“打开安装包目录”
@@ -1196,7 +1189,17 @@ ADM-Go 建议使用独立清单（D4），但字段结构保持一致，便于�
 - [ ] 安装后 Agent 工具列表刷新
 - [ ] 错误 `[skill:*]` 映射文案
 
-### D.7 异常与边界
+### D.7 统计
+
+- [ ] 底部栏「技能管理」右侧「统计」入口与 `#/stats` 激活态；Agent 运行中切页被拦截
+- [ ] 综合总汇 4 指标（对话轮次 / 累计用时 / 工具调用 / 估算 Token）与项目卡片相加一致；Token 五类之和等于总量
+- [ ] Token 构成条与图例、近 30 天趋势（悬停浮层）、常用工具 Top 6
+- [ ] 按项目列表：7 种排序（`desktop.ui.stats_sort` 服务端持久化，刷新与 ADM 互通）、默认目录展开、详情（Token 五类 / 会话顶层与子代理 / 模型步数 / 平均每轮 / 数据目录 / 工具 Top 8）
+- [ ] 刷新按钮 `?force=1` 强制重算；二次进页走服务端缓存
+- [ ] `missing` / `no_data` / `empty` / `error` 状态与徽标、不计入合计；空项目列表显示「前往 Agent」
+- [ ] 服务端不可用显示错误卡片 + 重试，不读本地配置；7 套主题 + 中英文不破版
+
+### D.8 异常与边界
 
 - [ ] 断网/超时/HTTP 4xx/5xx
 - [ ] Agent server 退出/重启

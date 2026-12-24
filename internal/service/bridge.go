@@ -93,6 +93,17 @@ func (b *BridgeService) Invoke(command string, args map[string]any) (any, error)
 
 	case "set_debug_logging":
 		return nil, b.settings.SetDebugLogging(boolArg(args, "enabled"))
+	case "load_settings":
+		return b.settings.LoadSettings()
+	case "save_settings":
+		if args["settings"] == nil {
+			return nil, fmt.Errorf("save_settings: missing settings")
+		}
+		var settings config.Settings
+		if err := decode(args["settings"], &settings); err != nil {
+			return nil, err
+		}
+		return b.settings.SaveSettings(settings)
 
 	case "scan_local_models":
 		return b.models.ScanLocalModels()

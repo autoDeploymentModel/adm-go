@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ const (
 	ProductName     = "ADM-Go"
 	SingleInstance  = "com.adm.admgo"
 	DefaultPort     = 5678
+	DefaultCtxSize  = 128000
 	MaxAttachmentMB = 20
 )
 
@@ -32,6 +34,124 @@ type LaunchParams struct {
 	ExcludeIntegrated bool     `json:"exclude_integrated"`
 	Reasoning         *string  `json:"reasoning"`
 	Temperature       *float64 `json:"temperature"`
+}
+
+type Settings struct {
+	LaunchParams LaunchParams
+	Theme        string
+	Language     string
+	extra        map[string]json.RawMessage
+}
+
+type settingsKnown struct {
+	LaunchParams LaunchParams `json:"launch_params"`
+	Theme        string       `json:"theme"`
+	Language     string       `json:"language"`
+}
+
+func DefaultSettings() Settings {
+	ctx := DefaultCtxSize
+	return Settings{
+		LaunchParams: LaunchParams{CtxSize: &ctx},
+		Theme:        "vscode",
+		Language:     "zh",
+	}
+}
+
+func normalizeSettings(s Settings) Settings {
+	if s.LaunchParams.CtxSize == nil || *s.LaunchParams.CtxSize <= 0 {
+		ctx := DefaultCtxSize
+		s.LaunchParams.CtxSize = &ctx
+	}
+	if strings.TrimSpace(s.Theme) == "" {
+		s.Theme = "vscode"
+	}
+	if s.Language != "en" && s.Language != "zh" {
+		s.Language = "zh"
+	}
+	return s
+}
+
+func (s *Settings) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var known settingsKnown
+	if err := json.Unmarshal(data, &known); err != nil {
+		return err
+	}
+	s.LaunchParams = known.LaunchParams
+	s.Theme = known.Theme
+	s.Language = known.Language
+	delete(raw, "launch_params")
+	delete(raw, "theme")
+	delete(raw, "language")
+	s.extra = raw
+	return nil
+}
+
+func (s Settings) MarshalJSON() ([]byte, error) {
+	raw := make(map[string]json.RawMessage, len(s.extra)+3)
+	for k, v := range s.extra {
+		raw[k] = v
+	}
+	known := settingsKnown{LaunchParams: s.LaunchParams, Theme: s.Theme, Language: s.Language}
+	rawKnown, err := json.Marshal(known)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(rawKnown, &fields); err != nil {
+		return nil, err
+	}
+	for k, v := range fields {
+		raw[k] = v
+	}
+	return json.Marshal(raw)
+}
+
+var configWriteMu sync.Mutex
+
+func LoadSettings() (Settings, error) {
+	path, err := ConfigPath()
+	if err != nil {
+		return DefaultSettings(), err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return DefaultSettings(), nil
+		}
+		return DefaultSettings(), err
+	}
+	settings := DefaultSettings()
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return DefaultSettings(), err
+	}
+	return normalizeSettings(settings), nil
+}
+
+func SaveSettings(settings Settings) (Settings, error) {
+	settings = normalizeSettings(settings)
+	path, err := ConfigPath()
+	if err != nil {
+		return settings, err
+	}
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+	raw, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return settings, err
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		return settings, err
+	}
+	if f, err := os.OpenFile(path, os.O_RDWR, 0o644); err == nil {
+		_ = f.Sync()
+		_ = f.Close()
+	}
+	return settings, nil
 }
 
 type WorkDirEntry struct {
