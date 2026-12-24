@@ -129,8 +129,14 @@ func TestUninstallSkillGlobalDirs(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	local := filepath.Join(home, "localappdata")
 	t.Setenv("LOCALAPPDATA", local)
+	xdg := filepath.Join(home, "xdgconfig")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
 
-	primary := filepath.Join(local, "admAgent", "skills", "officecli")
+	primaryRoot := filepath.Join(xdg, "admAgent", "skills")
+	if runtimeIsWindows() {
+		primaryRoot = filepath.Join(local, "admAgent", "skills")
+	}
+	primary := filepath.Join(primaryRoot, "officecli")
 	claude := filepath.Join(home, ".claude", "skills", "officecli")
 	agents := filepath.Join(home, ".agents", "skills", "officecli")
 	for _, dir := range []string{primary, claude, agents} {
